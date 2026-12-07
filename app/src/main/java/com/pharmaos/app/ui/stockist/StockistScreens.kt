@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -19,11 +20,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AssignmentReturn
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocalPharmacy
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingCart
@@ -44,6 +47,9 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -78,7 +84,7 @@ import com.pharmaos.app.data.model.OrderRecord
 import com.pharmaos.app.data.model.OrderStatus
 import com.pharmaos.app.data.model.SaltFormulationSummary
 import com.pharmaos.app.data.model.UserAccount
-import com.pharmaos.app.domain.InventoryEngine
+import com.pharmaos.app.data.remote.dto.CheckoutResponseDto
 import com.pharmaos.app.ui.common.CopyableAddressBox
 import com.pharmaos.app.ui.common.DocVerificationChip
 import com.pharmaos.app.ui.common.EmptyStateCard
@@ -86,6 +92,7 @@ import com.pharmaos.app.ui.common.KeyValueRow
 import com.pharmaos.app.ui.common.MetricCard
 import com.pharmaos.app.ui.common.NoticeBanner
 import com.pharmaos.app.ui.common.OrderStatusChip
+import com.pharmaos.app.ui.common.PendingAccountBanner
 import com.pharmaos.app.ui.common.PharmaCard
 import com.pharmaos.app.ui.common.ReasonInputDialog
 import com.pharmaos.app.ui.common.SectionHeader
@@ -102,21 +109,35 @@ fun StockistMainScreen(
     environment: AppEnvironment,
     baseUrl: String,
     nearExpiryThresholdDays: Int,
+    isRefreshingAuth: Boolean,
+    onRefreshAccountStatus: () -> Unit,
     viewModel: StockistViewModel,
     onOpenBrandCompare: (salt: String, strength: Int, form: String) -> Unit,
     onOpenCart: () -> Unit,
-    onOpenOrderDetail: (Int) -> Unit,
+    onOpenOrderDetail: (String) -> Unit,
     onUpdateProfile: (UserAccount) -> Unit,
     onOpenSettings: () -> Unit,
     onFeedback: (String, Boolean) -> Unit
 ) {
     val db by viewModel.demoState.collectAsState()
     val exploreUi by viewModel.exploreState.collectAsState()
+    val liveCart by viewModel.liveCart.collectAsState()
+    val liveUi by viewModel.liveState.collectAsState()
     var selectedTab by rememberSaveable { mutableStateOf(StockistTab.HOME) }
+
+    val cartCount = if (environment == AppEnvironment.LIVE) liveCart.size else db.stockistCart.size
+
+    LaunchedEffect(environment, baseUrl, user.effectiveLiveId) {
+        if (environment == AppEnvironment.LIVE) {
+            viewModel.refreshLiveOrdersAndReturns(baseUrl, user.effectiveLiveId)
+        }
+    }
 
     LaunchedEffect(selectedTab, environment, baseUrl) {
         if (selectedTab == StockistTab.EXPLORE) {
             viewModel.loadSaltExploration(environment, baseUrl)
+        } else if (selectedTab == StockistTab.ORDERS && environment == AppEnvironment.LIVE) {
+            viewModel.refreshLiveOrdersAndReturns(baseUrl, user.effectiveLiveId)
         }
     }
 
@@ -126,12 +147,21 @@ fun StockistMainScreen(
                 title = {
                     Column {
                         Text(user.organizationName, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                        Text("Stockist / Distributor Portal", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        Text(
+                            if (environment == AppEnvironment.LIVE) "Stockist Portal • LIVE" else "Stockist / Distributor Portal",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
                     }
                 },
                 actions = {
+                    if (environment == AppEnvironment.LIVE) {
+                        IconButton(onClick = { viewModel.refreshLiveOrdersAndReturns(baseUrl, user.effectiveLiveId) }) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Refresh LIVE data")
+                        }
+                    }
                     IconButton(onClick = onOpenCart) {
-                        BadgedBox(badge = { if (db.stockistCart.isNotEmpty()) Badge { Text(db.stockistCart.size.toString()) } }) {
+                        BadgedBox(badge = { if (cartCount > 0) Badge { Text(cartCount.toString()) } }) {
                             Icon(Icons.Default.ShoppingCart, contentDescription = "Stockist Cart")
                         }
                     }
@@ -176,12 +206,26 @@ fun StockistMainScreen(
                 .background(SurfaceBackground)
                 .padding(padding)
         ) {
+            if (environment == AppEnvironment.LIVE && !user.accountStatus.equals("ACTIVE", ignoreCase = true)) {
+                PendingAccountBanner(
+                    accountStatus = user.accountStatus,
+                    reviewerComments = user.reviewerComments,
+                    onRefreshStatus = onRefreshAccountStatus,
+                    isRefreshing = isRefreshingAuth,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
+
             when (selectedTab) {
                 StockistTab.HOME -> StockistHomeTab(
                     user = user,
+                    environment = environment,
                     db = db,
+                    liveUi = liveUi,
+                    cartCount = cartCount,
                     thresholdDays = nearExpiryThresholdDays,
                     viewModel = viewModel,
+                    onRetryLive = { viewModel.refreshLiveOrdersAndReturns(baseUrl, user.effectiveLiveId) },
                     onGoExplore = { selectedTab = StockistTab.EXPLORE },
                     onGoOrders = { selectedTab = StockistTab.ORDERS },
                     onOpenCart = onOpenCart,
@@ -198,16 +242,22 @@ fun StockistMainScreen(
                 )
                 StockistTab.ORDERS -> StockistOrdersTab(
                     user = user,
+                    environment = environment,
                     db = db,
+                    liveUi = liveUi,
                     viewModel = viewModel,
+                    onRetryLive = { viewModel.refreshLiveOrdersAndReturns(baseUrl, user.effectiveLiveId) },
                     onOpenOrderDetail = onOpenOrderDetail,
                     onGoExplore = { selectedTab = StockistTab.EXPLORE }
                 )
                 StockistTab.PROFILE -> StockistProfileTab(
                     user = user,
+                    environment = environment,
                     onSaveProfile = {
                         onUpdateProfile(it)
-                        onFeedback("Stockist profile updated (Demo).", false)
+                        if (environment == AppEnvironment.DEMO) {
+                            onFeedback("Stockist profile updated (Demo).", false)
+                        }
                     }
                 )
             }
@@ -218,17 +268,23 @@ fun StockistMainScreen(
 @Composable
 private fun StockistHomeTab(
     user: UserAccount,
+    environment: AppEnvironment,
     db: DemoDatabaseState,
+    liveUi: StockistLiveUiState,
+    cartCount: Int,
     thresholdDays: Int,
     viewModel: StockistViewModel,
+    onRetryLive: () -> Unit,
     onGoExplore: () -> Unit,
     onGoOrders: () -> Unit,
     onOpenCart: () -> Unit,
-    onOpenOrderDetail: (Int) -> Unit
+    onOpenOrderDetail: (String) -> Unit
 ) {
-    val orders = viewModel.myOrders(user.userId, db)
+    val orders = if (environment == AppEnvironment.LIVE) liveUi.orders else viewModel.myOrders(user.userId, db)
     val activeOrders = orders.filter { it.status == OrderStatus.PENDING || it.status == OrderStatus.CONFIRMED || it.status == OrderStatus.DISPATCHED }
-    val nearExpiryAlerts = viewModel.nearExpiryBrandBatches(db, thresholdDays)
+    val nearExpiryAlerts = if (environment == AppEnvironment.DEMO) {
+        viewModel.nearExpiryBrandBatches(db, thresholdDays)
+    } else emptyList()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
@@ -246,46 +302,75 @@ private fun StockistHomeTab(
                     modifier = Modifier.weight(1f),
                     onClick = onGoOrders
                 )
-                MetricCard(
-                    title = "Near-Expiry Batches",
-                    value = nearExpiryAlerts.size.toString(),
-                    subtitle = "Demo threshold: <= ${thresholdDays}d",
-                    accentColor = WarningFg,
-                    modifier = Modifier.weight(1f)
-                )
+                if (environment == AppEnvironment.LIVE) {
+                    MetricCard(
+                        title = "Return Requests",
+                        value = liveUi.returns.size.toString(),
+                        subtitle = "Server return records",
+                        accentColor = TealAccent,
+                        modifier = Modifier.weight(1f),
+                        onClick = onGoOrders
+                    )
+                } else {
+                    MetricCard(
+                        title = "Near-Expiry Batches",
+                        value = nearExpiryAlerts.size.toString(),
+                        subtitle = "Demo threshold: <= ${thresholdDays}d",
+                        accentColor = WarningFg,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
 
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 Button(onClick = onGoExplore, modifier = Modifier.weight(1f)) { Text("Explore Medicines") }
-                OutlinedButton(onClick = onOpenCart, modifier = Modifier.weight(1f)) { Text("View Cart (${db.stockistCart.size})") }
+                OutlinedButton(onClick = onOpenCart, modifier = Modifier.weight(1f)) { Text("View Cart ($cartCount)") }
             }
         }
 
-        item { SectionHeader("Near-Expiry Batch Alerts (Demo <= $thresholdDays Days)") }
-        if (nearExpiryAlerts.isEmpty()) {
-            item {
-                PharmaCard { Text("No branded batches approaching expiry within $thresholdDays days.", style = MaterialTheme.typography.bodySmall, color = TextSecondary) }
-            }
-        } else {
-            items(nearExpiryAlerts, key = { it.batch.batchId }) { alert ->
-                PharmaCard(borderColor = WarningFg.copy(alpha = 0.45f)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(alert.batch.productName, style = MaterialTheme.typography.titleSmall, color = NavyPrimary)
-                        StatusBadge("${alert.daysRemaining}d left", Color(0xFFFFF7ED), WarningFg)
-                    }
-                    Text("Brand: ${alert.batch.supplierName}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                    Text(
-                        "Batch ${alert.batch.batchNumber} • Exp: ${Formatters.date(alert.batch.expiryDate)} • Physical Qty: ${alert.batch.physicalQuantity}",
-                        style = MaterialTheme.typography.bodySmall
-                    )
+        if (environment == AppEnvironment.DEMO) {
+            item { SectionHeader("Near-Expiry Batch Alerts (Demo <= $thresholdDays Days)") }
+            if (nearExpiryAlerts.isEmpty()) {
+                item {
+                    PharmaCard { Text("No branded batches approaching expiry within $thresholdDays days.", style = MaterialTheme.typography.bodySmall, color = TextSecondary) }
                 }
+            } else {
+                items(nearExpiryAlerts, key = { it.batch.batchId }) { alert ->
+                    PharmaCard(borderColor = WarningFg.copy(alpha = 0.45f)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(alert.batch.productName, style = MaterialTheme.typography.titleSmall, color = NavyPrimary)
+                            StatusBadge("${alert.daysRemaining}d left", Color(0xFFFFF7ED), WarningFg)
+                        }
+                        Text("Brand: ${alert.batch.supplierName}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        Text(
+                            "Batch ${alert.batch.batchNumber} • Exp: ${Formatters.date(alert.batch.expiryDate)} • Physical Qty: ${alert.batch.physicalQuantity}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            }
+        } else if (liveUi.ordersError != null) {
+            item {
+                EmptyStateCard(
+                    icon = Icons.Default.ReceiptLong,
+                    title = "Unable to Load LIVE Orders",
+                    message = liveUi.ordersError,
+                    actionLabel = "Retry",
+                    onAction = onRetryLive
+                )
             }
         }
 
         item { SectionHeader("Recent Orders", "View Orders", onGoOrders) }
-        if (orders.isEmpty()) {
+        if (environment == AppEnvironment.LIVE && liveUi.isLoadingOrders && orders.isEmpty()) {
+            item {
+                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            }
+        } else if (orders.isEmpty()) {
             item {
                 EmptyStateCard(
                     icon = Icons.Default.LocalPharmacy,
@@ -296,8 +381,12 @@ private fun StockistHomeTab(
                 )
             }
         } else {
-            items(orders.take(4), key = { it.orderId }) { order ->
-                OrderSummaryCard(order = order, partyLabel = "Brand: ${order.sellerName}", onClick = { onOpenOrderDetail(order.orderId) })
+            items(orders.take(4), key = { it.packageKey }) { order ->
+                OrderSummaryCard(
+                    order = order,
+                    partyLabel = "Brand Seller: ${order.sellerName}",
+                    onClick = { onOpenOrderDetail(order.packageKey) }
+                )
             }
         }
         item { Spacer(Modifier.height(16.dp)) }
@@ -329,25 +418,31 @@ private fun StockistExploreTab(
     val maxMoq = maxMoqText.toIntOrNull()
 
     val filtered = exploreUi.formulations.filter { item ->
-        val matchingBrandProducts = db.brandProducts.filter {
-            it.saltComposition.equals(item.genericSalt, ignoreCase = true) &&
-                it.drugStrengthMg == item.drugStrength &&
-                it.dosageForm.equals(item.dosageForm, ignoreCase = true)
-        }
+        val matchingDemoBrandProducts = if (environment == AppEnvironment.DEMO) {
+            db.brandProducts.filter {
+                it.saltComposition.equals(item.genericSalt, ignoreCase = true) &&
+                    it.drugStrengthMg == item.drugStrength &&
+                    it.dosageForm.equals(item.dosageForm, ignoreCase = true)
+            }
+        } else emptyList()
+
         val matchesSearch = query.isBlank() ||
             item.genericSalt.contains(query, ignoreCase = true) ||
-            matchingBrandProducts.any {
+            item.dosageForm.contains(query, ignoreCase = true) ||
+            matchingDemoBrandProducts.any {
                 it.brandProductName.contains(query, ignoreCase = true) ||
                     it.genericName.contains(query, ignoreCase = true)
             }
         val matchesForm = selectedForm == "All" || item.dosageForm.equals(selectedForm, ignoreCase = true)
         val matchesStrength = selectedStrength == null || item.drugStrength == selectedStrength
-        val matchesBrand = brandFilter.isBlank() || matchingBrandProducts.any {
-            it.brandOwnerName.contains(brandFilter, ignoreCase = true) ||
-                it.brandProductName.contains(brandFilter, ignoreCase = true)
-        }
+        val matchesBrand = environment == AppEnvironment.LIVE || brandFilter.isBlank() ||
+            matchingDemoBrandProducts.any {
+                it.brandOwnerName.contains(brandFilter, ignoreCase = true) ||
+                    it.brandProductName.contains(brandFilter, ignoreCase = true)
+            }
         val matchesPrice = maxPrice == null || item.startingPrice <= maxPrice
-        val matchesMoq = maxMoq == null || matchingBrandProducts.any { it.minOrderQuantity <= maxMoq }
+        val matchesMoq = environment == AppEnvironment.LIVE || maxMoq == null ||
+            matchingDemoBrandProducts.any { it.minOrderQuantity <= maxMoq }
         matchesSearch && matchesForm && matchesStrength && matchesBrand && matchesPrice && matchesMoq
     }
 
@@ -357,7 +452,7 @@ private fun StockistExploreTab(
             value = query,
             onValueChange = { query = it },
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-            label = { Text("Search salt composition, generic, or brand name") },
+            label = { Text(if (environment == AppEnvironment.LIVE) "Search salt composition or dosage form" else "Search salt composition, generic, or brand name") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
@@ -381,29 +476,33 @@ private fun StockistExploreTab(
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            OutlinedTextField(
-                value = brandFilter,
-                onValueChange = { brandFilter = it },
-                label = { Text("Brand filter") },
-                singleLine = true,
-                modifier = Modifier.weight(1.2f)
-            )
+            if (environment == AppEnvironment.DEMO) {
+                OutlinedTextField(
+                    value = brandFilter,
+                    onValueChange = { brandFilter = it },
+                    label = { Text("Brand filter") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1.2f)
+                )
+            }
             OutlinedTextField(
                 value = maxPriceText,
                 onValueChange = { maxPriceText = it },
-                label = { Text("Max ₹") },
+                label = { Text("Max Starting ₹") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
-                modifier = Modifier.weight(0.9f)
+                modifier = Modifier.weight(1f)
             )
-            OutlinedTextField(
-                value = maxMoqText,
-                onValueChange = { maxMoqText = it.filter(Char::isDigit) },
-                label = { Text("Max MOQ") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                singleLine = true,
-                modifier = Modifier.weight(0.9f)
-            )
+            if (environment == AppEnvironment.DEMO) {
+                OutlinedTextField(
+                    value = maxMoqText,
+                    onValueChange = { maxMoqText = it.filter(Char::isDigit) },
+                    label = { Text("Max MOQ") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.weight(0.9f)
+                )
+            }
         }
         Spacer(Modifier.height(8.dp))
 
@@ -411,7 +510,7 @@ private fun StockistExploreTab(
             exploreUi.isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             exploreUi.errorMessage != null -> EmptyStateCard(
                 icon = Icons.Default.LocalPharmacy,
-                title = if (environment == AppEnvironment.LIVE) "Live Backend Unavailable" else "Error",
+                title = if (environment == AppEnvironment.LIVE) "Live Backend Error" else "Error",
                 message = exploreUi.errorMessage,
                 actionLabel = "Retry",
                 onAction = onRetry
@@ -466,8 +565,11 @@ fun BrandComparisonScreen(
 ) {
     val exploreUi by viewModel.exploreState.collectAsState()
     val db by viewModel.demoState.collectAsState()
+    val liveCart by viewModel.liveCart.collectAsState()
     var sortBy by remember { mutableStateOf(BrandSort.LOWEST_PRICE) }
     var selectedOffer by remember { mutableStateOf<BrandComparisonOffer?>(null) }
+
+    val cartCount = if (environment == AppEnvironment.LIVE) liveCart.size else db.stockistCart.size
 
     LaunchedEffect(salt, strength, form, environment, baseUrl) {
         viewModel.loadBrandComparison(environment, baseUrl, salt, strength, form)
@@ -492,7 +594,7 @@ fun BrandComparisonScreen(
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
                 actions = {
                     IconButton(onClick = onOpenCart) {
-                        BadgedBox(badge = { if (db.stockistCart.isNotEmpty()) Badge { Text(db.stockistCart.size.toString()) } }) {
+                        BadgedBox(badge = { if (cartCount > 0) Badge { Text(cartCount.toString()) } }) {
                             Icon(Icons.Default.ShoppingCart, contentDescription = "Cart")
                         }
                     }
@@ -533,15 +635,17 @@ fun BrandComparisonScreen(
                     message = "No in-stock branded SKUs currently match this formulation."
                 )
                 else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
-                    items(sorted, key = { it.skuId }) { offer ->
+                    items(sorted, key = { "${it.liveSellerId ?: it.brandUserId}_${it.skuId}" }) { offer ->
                         val liveAvail = if (environment == AppEnvironment.DEMO) {
                             db.stockFor(offer.skuId).availableQuantity.toLong()
                         } else offer.availableStock
+                        val canAdd = liveAvail > 0 && (environment == AppEnvironment.DEMO || !offer.liveSellerId.isNullOrBlank())
+
                         PharmaCard {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(offer.brandProductName, style = MaterialTheme.typography.titleMedium, color = NavyPrimary)
-                                    Text("${offer.manufacturingCompany} • Generic: ${offer.genericName}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                    Text("${offer.manufacturingCompany} • ${offer.genericName}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                                 }
                                 Text(Formatters.currency(offer.unitPrice), style = MaterialTheme.typography.titleMedium, color = TealAccent)
                             }
@@ -550,16 +654,26 @@ fun BrandComparisonScreen(
                             KeyValueRow("MOQ", "${offer.minOrderQuantity} units")
                             KeyValueRow("Available Stock", "$liveAvail units", valueColor = TealAccent)
                             KeyValueRow("Trade Scheme", offer.schemeDetails ?: "No active scheme")
+                            if (!offer.liveSellerId.isNullOrBlank()) {
+                                KeyValueRow("Brand Seller ID", offer.liveSellerId)
+                            }
                             if (offer.imageLabels.isNotEmpty()) {
                                 KeyValueRow("Pack Visuals", offer.imageLabels.joinToString())
                             }
                             Spacer(Modifier.height(8.dp))
                             Button(
                                 onClick = { selectedOffer = offer },
-                                enabled = environment == AppEnvironment.DEMO && liveAvail > 0,
+                                enabled = canAdd,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(if (environment == AppEnvironment.DEMO) "Add to Cart" else "Switch to DEMO for Cart")
+                                Text(
+                                    when {
+                                        liveAvail <= 0 -> "Out of Stock"
+                                        environment == AppEnvironment.LIVE && offer.liveSellerId.isNullOrBlank() -> "Seller ID Missing on Server"
+                                        environment == AppEnvironment.LIVE -> "Add to LIVE Cart"
+                                        else -> "Add to Cart"
+                                    }
+                                )
                             }
                         }
                     }
@@ -572,7 +686,11 @@ fun BrandComparisonScreen(
     selectedOffer?.let { offer ->
         var qtyText by remember { mutableStateOf(offer.minOrderQuantity.toString()) }
         var err by remember { mutableStateOf<String?>(null) }
-        val avail = db.stockFor(offer.skuId).availableQuantity
+        val avail = if (environment == AppEnvironment.DEMO) {
+            db.stockFor(offer.skuId).availableQuantity.toLong()
+        } else {
+            offer.availableStock
+        }
         AlertDialog(
             onDismissRequest = { selectedOffer = null },
             title = { Text("Add ${offer.brandProductName} to Cart") },
@@ -593,7 +711,7 @@ fun BrandComparisonScreen(
             confirmButton = {
                 Button(onClick = {
                     val qty = qtyText.toIntOrNull() ?: 0
-                    viewModel.addBrandOfferToCart(offer, qty).fold(
+                    viewModel.addBrandOfferToCart(environment, offer, qty).fold(
                         onSuccess = {
                             selectedOffer = null
                             onFeedback("Added $qty units of ${offer.brandProductName} to Stockist cart.", false)
@@ -612,21 +730,32 @@ fun BrandComparisonScreen(
 fun StockistCartCheckoutScreen(
     user: UserAccount,
     environment: AppEnvironment,
+    baseUrl: String,
     viewModel: StockistViewModel,
     onBack: () -> Unit,
-    onOrdersSubmitted: (List<OrderRecord>) -> Unit,
+    onOrdersSubmitted: () -> Unit,
     onFeedback: (String, Boolean) -> Unit
 ) {
     val db by viewModel.demoState.collectAsState()
-    val grouped = InventoryEngine.groupCartBySeller(db.stockistCart)
-    var address by remember(user) { mutableStateOf(user.address) }
+    val liveCart by viewModel.liveCart.collectAsState()
+    val liveUi by viewModel.liveState.collectAsState()
+
+    val cartLines = if (environment == AppEnvironment.LIVE) liveCart else db.stockistCart
+    val grouped = cartLines.groupBy { it.sellerGroupKey }
+
+    var address by remember(user) {
+        mutableStateOf(if (environment == AppEnvironment.LIVE) "" else user.address)
+    }
     var requestedDate by remember { mutableStateOf(LocalDate.now().plusDays(4).toString()) }
-    var confirmedOrders by remember { mutableStateOf<List<OrderRecord>?>(null) }
+    var confirmedDemoOrders by remember { mutableStateOf<List<OrderRecord>?>(null) }
+    var confirmedLiveCheckout by remember { mutableStateOf<CheckoutResponseDto?>(null) }
+
+    val isLiveActive = environment != AppEnvironment.LIVE || user.accountStatus.equals("ACTIVE", ignoreCase = true)
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Stockist Cart & Checkout") },
+                title = { Text(if (environment == AppEnvironment.LIVE) "LIVE Cart & Grouped Checkout" else "Stockist Cart & Checkout") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } }
             )
         }
@@ -640,30 +769,52 @@ fun StockistCartCheckoutScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (confirmedOrders != null) {
+            if (confirmedLiveCheckout != null) {
+                val res = confirmedLiveCheckout!!
                 PharmaCard(borderColor = TealAccent) {
-                    StatusBadge("DEMO ORDER CONFIRMATION", TealContainer, TealAccent)
+                    StatusBadge("LIVE SERVER CHECKOUT CONFIRMED", TealContainer, TealAccent)
                     Spacer(Modifier.height(8.dp))
-                    Text("Order(s) Submitted & Stock Reserved", style = MaterialTheme.typography.headlineSmall, color = NavyPrimary)
-                    confirmedOrders!!.firstOrNull()?.parentCheckoutId?.let {
-                        Text("Checkout Group Ref: $it", style = MaterialTheme.typography.titleSmall, color = TealAccent)
-                    }
+                    Text("Order ${res.parentOrderId}", style = MaterialTheme.typography.headlineSmall, color = NavyPrimary)
+                    Text("Grand Total (Server Computed): ${Formatters.currency(res.totalCheckoutAmount.toDouble())}", style = MaterialTheme.typography.titleSmall, color = TealAccent)
                     Spacer(Modifier.height(8.dp))
-                    confirmedOrders!!.forEach { ord ->
+                    res.packages.forEach { pkg ->
                         Text(
-                            "• Demo Order #${ord.orderId} -> ${ord.sellerName}: ${Formatters.currency(ord.totalAmount)} [PENDING]",
+                            "• Package ${pkg.orderId ?: res.parentOrderId} • Seller ${pkg.sellerId ?: "-"}: ${Formatters.currency((pkg.subtotalAmount ?: java.math.BigDecimal.ZERO).toDouble())} [${pkg.status ?: "PENDING"}]",
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
                     Spacer(Modifier.height(12.dp))
-                    Button(onClick = { onOrdersSubmitted(confirmedOrders!!) }, modifier = Modifier.fillMaxWidth()) {
+                    Button(onClick = onOrdersSubmitted, modifier = Modifier.fillMaxWidth()) {
                         Text("View My Orders")
                     }
                 }
                 return@Column
             }
 
-            if (db.stockistCart.isEmpty()) {
+            if (confirmedDemoOrders != null) {
+                PharmaCard(borderColor = TealAccent) {
+                    StatusBadge("DEMO ORDER CONFIRMATION", TealContainer, TealAccent)
+                    Spacer(Modifier.height(8.dp))
+                    Text("Order(s) Submitted & Stock Reserved", style = MaterialTheme.typography.headlineSmall, color = NavyPrimary)
+                    confirmedDemoOrders!!.firstOrNull()?.parentCheckoutId?.let {
+                        Text("Checkout Group Ref: $it", style = MaterialTheme.typography.titleSmall, color = TealAccent)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    confirmedDemoOrders!!.forEach { ord ->
+                        Text(
+                            "• Demo Order #${ord.orderId} -> ${ord.sellerName}: ${Formatters.currency(ord.totalAmount)} [PENDING]",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Button(onClick = onOrdersSubmitted, modifier = Modifier.fillMaxWidth()) {
+                        Text("View My Orders")
+                    }
+                }
+                return@Column
+            }
+
+            if (cartLines.isEmpty()) {
                 EmptyStateCard(
                     icon = Icons.Default.ShoppingCart,
                     title = "Your Procurement Cart is Empty",
@@ -674,9 +825,20 @@ fun StockistCartCheckoutScreen(
                 return@Column
             }
 
+            if (!isLiveActive) {
+                NoticeBanner(
+                    text = "Your LIVE account status is ${user.accountStatus}. Spring Boot checkout requires ACTIVE status after Admin approval.",
+                    isWarning = true
+                )
+            }
+
             if (grouped.size > 1) {
                 NoticeBanner(
-                    text = "Multi-brand checkout: Items from ${grouped.size} brands will be split into separate seller-specific orders to align with the backend's single-seller order model.",
+                    text = if (environment == AppEnvironment.LIVE) {
+                        "Multi-brand grouped checkout: Your cart spans ${grouped.size} brand sellers and will submit ${grouped.size} seller packages under one parent Order ID on the Spring Boot server."
+                    } else {
+                        "Multi-brand checkout: Items from ${grouped.size} brands will be split into separate seller-specific orders."
+                    },
                     isWarning = false
                 )
             }
@@ -689,25 +851,27 @@ fun StockistCartCheckoutScreen(
                     Spacer(Modifier.height(8.dp))
                     lines.forEachIndexed { idx, line ->
                         if (idx > 0) HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = BorderOutline)
-                        val avail = db.stockFor(line.skuId).availableQuantity
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(line.productName, style = MaterialTheme.typography.titleSmall)
                                 Text("${line.genericName} • ${line.dosageForm} (${line.strength})", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                                Text("MOQ: ${line.minOrderQuantity} • Avail: $avail • ${Formatters.currency(line.unitPrice)}/u", style = MaterialTheme.typography.bodySmall)
+                                val availText = if (environment == AppEnvironment.DEMO) {
+                                    "Avail: ${db.stockFor(line.skuId).availableQuantity} • "
+                                } else ""
+                                Text("MOQ: ${line.minOrderQuantity} • $availText${Formatters.currency(line.unitPrice)}/u", style = MaterialTheme.typography.bodySmall)
                             }
-                            IconButton(onClick = { viewModel.removeCartLine(line.skuId) }) {
+                            IconButton(onClick = { viewModel.removeCartLine(environment, line.skuId) }) {
                                 Icon(Icons.Default.DeleteOutline, contentDescription = "Remove", tint = StatusRejectedFg)
                             }
                         }
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(onClick = {
-                                    viewModel.updateCartQty(line.skuId, line.quantity - 5).onFailure { onFeedback(it.message ?: "Min MOQ", true) }
+                                    viewModel.updateCartQty(environment, line.skuId, line.quantity - 5).onFailure { onFeedback(it.message ?: "Min MOQ", true) }
                                 }) { Text("-5") }
                                 Text("${line.quantity}", style = MaterialTheme.typography.titleSmall)
                                 OutlinedButton(onClick = {
-                                    viewModel.updateCartQty(line.skuId, line.quantity + 5).onFailure { onFeedback(it.message ?: "Exceeds stock", true) }
+                                    viewModel.updateCartQty(environment, line.skuId, line.quantity + 5).onFailure { onFeedback(it.message ?: "Exceeds stock", true) }
                                 }) { Text("+5") }
                             }
                             Text(Formatters.currency(line.lineTotal), style = MaterialTheme.typography.titleSmall, color = NavyPrimary)
@@ -724,73 +888,178 @@ fun StockistCartCheckoutScreen(
             PharmaCard {
                 Text("Delivery & Submission", style = MaterialTheme.typography.titleMedium, color = NavyPrimary)
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Shop / Godown Delivery Address *") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = address,
+                    onValueChange = { address = it },
+                    label = { Text("Shop / Godown Delivery Address *") },
+                    placeholder = { Text("Enter full wholesale delivery address") },
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(value = requestedDate, onValueChange = { requestedDate = it }, label = { Text("Requested Delivery Date (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = requestedDate,
+                    onValueChange = { requestedDate = it },
+                    label = { Text("Requested Delivery Date (YYYY-MM-DD)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Spacer(Modifier.height(10.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Overall Total", style = MaterialTheme.typography.titleMedium)
-                    Text(Formatters.currency(db.stockistCart.sumOf { it.lineTotal }), style = MaterialTheme.typography.titleLarge, color = NavyPrimary)
+                    Text(
+                        if (environment == AppEnvironment.LIVE) "Estimated Total (Authoritative on Server)" else "Overall Total",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Text(Formatters.currency(cartLines.sumOf { it.lineTotal }), style = MaterialTheme.typography.titleLarge, color = NavyPrimary)
                 }
                 Spacer(Modifier.height(12.dp))
                 Button(
                     onClick = {
+                        if (address.isBlank()) {
+                            onFeedback("Delivery address is required.", true)
+                            return@Button
+                        }
                         if (environment == AppEnvironment.LIVE) {
-                            onFeedback("Live checkout requires backend multi-seller & address support. Switch to DEMO mode.", true)
+                            viewModel.checkoutStockistCartLive(baseUrl, user.effectiveLiveId, address, requestedDate) { res ->
+                                res.fold(
+                                    onSuccess = { created ->
+                                        confirmedLiveCheckout = created
+                                        onFeedback("Checkout ${created.parentOrderId} confirmed on Spring Boot server.", false)
+                                    },
+                                    onFailure = { onFeedback(it.message ?: "LIVE checkout failed", true) }
+                                )
+                            }
                         } else {
-                            viewModel.checkoutStockistCart(user, address, requestedDate).fold(
+                            viewModel.checkoutStockistCartDemo(user, address, requestedDate).fold(
                                 onSuccess = { created ->
-                                    confirmedOrders = created
+                                    confirmedDemoOrders = created
                                     onFeedback("Submitted ${created.size} order(s) and reserved stock.", false)
                                 },
                                 onFailure = { onFeedback(it.message ?: "Checkout failed", true) }
                             )
                         }
                     },
+                    enabled = isLiveActive && !liveUi.isSubmittingCheckout,
                     modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) {
-                    Text("Submit Order")
+                    if (liveUi.isSubmittingCheckout) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Submitting Checkout...")
+                    } else {
+                        Text(if (environment == AppEnvironment.LIVE) "Submit Grouped LIVE Order" else "Submit Order")
+                    }
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun StockistOrdersTab(
     user: UserAccount,
+    environment: AppEnvironment,
     db: DemoDatabaseState,
+    liveUi: StockistLiveUiState,
     viewModel: StockistViewModel,
-    onOpenOrderDetail: (Int) -> Unit,
+    onRetryLive: () -> Unit,
+    onOpenOrderDetail: (String) -> Unit,
     onGoExplore: () -> Unit
 ) {
     var statusFilter by remember { mutableStateOf<OrderStatus?>(null) }
-    val orders = viewModel.myOrders(user.userId, db)
+    var showReturns by rememberSaveable { mutableStateOf(false) }
+
+    val orders = if (environment == AppEnvironment.LIVE) liveUi.orders else viewModel.myOrders(user.userId, db)
     val filtered = if (statusFilter == null) orders else orders.filter { it.status == statusFilter }
 
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(8.dp))
+        if (environment == AppEnvironment.LIVE) {
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                SegmentedButton(
+                    selected = !showReturns,
+                    onClick = { showReturns = false },
+                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
+                ) { Text("Orders (${orders.size})") }
+                SegmentedButton(
+                    selected = showReturns,
+                    onClick = { showReturns = true },
+                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
+                ) { Text("Returns (${liveUi.returns.size})") }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+
+        if (environment == AppEnvironment.LIVE && showReturns) {
+            if (liveUi.returns.isEmpty()) {
+                EmptyStateCard(
+                    icon = Icons.Default.AssignmentReturn,
+                    title = "No Returns Requested",
+                    message = "You can request a return from any DELIVERED order package."
+                )
+            } else {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
+                    items(liveUi.returns, key = { it.returnOrderId ?: "${it.orderId}_${it.sellerId}_${it.createdAt}" }) { ret ->
+                        PharmaCard {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Return ${ret.returnOrderId ?: "Record"}", style = MaterialTheme.typography.titleMedium, color = NavyPrimary)
+                                StatusBadge(ret.status ?: "PENDING", TealContainer, TealAccent)
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            KeyValueRow("Order ID", ret.orderId ?: "-")
+                            KeyValueRow("Seller ID", ret.sellerId ?: "-")
+                            KeyValueRow("Reason", ret.reason ?: "-")
+                            KeyValueRow("Received / Resellable", "${ret.received == true} / ${ret.resellable == true}")
+                            KeyValueRow("Submitted", Formatters.dateTime(ret.createdAt))
+                        }
+                    }
+                    item { Spacer(Modifier.height(16.dp)) }
+                }
+            }
+            return@Column
+        }
+
         Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = statusFilter == null, onClick = { statusFilter = null }, label = { Text("All (${orders.size})") })
-            OrderStatus.entries.forEach { st ->
+            OrderStatus.entries.filter { environment == AppEnvironment.DEMO || it != OrderStatus.REJECTED }.forEach { st ->
                 FilterChip(selected = statusFilter == st, onClick = { statusFilter = st }, label = { Text("${st.label} (${orders.count { it.status == st }})") })
             }
         }
         Spacer(Modifier.height(8.dp))
-        if (filtered.isEmpty()) {
-            EmptyStateCard(
-                icon = Icons.Default.ReceiptLong,
-                title = "No Orders Found",
-                message = "No stockist orders match this filter.",
-                actionLabel = "Explore Medicines",
-                onAction = onGoExplore
-            )
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
-                items(filtered, key = { it.orderId }) { order ->
-                    OrderSummaryCard(order = order, partyLabel = "Brand: ${order.sellerName}", onClick = { onOpenOrderDetail(order.orderId) })
+        when {
+            environment == AppEnvironment.LIVE && liveUi.isLoadingOrders && orders.isEmpty() -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            }
+            environment == AppEnvironment.LIVE && liveUi.ordersError != null && orders.isEmpty() -> {
+                EmptyStateCard(
+                    icon = Icons.Default.ReceiptLong,
+                    title = "Failed to Load LIVE Orders",
+                    message = liveUi.ordersError,
+                    actionLabel = "Retry",
+                    onAction = onRetryLive
+                )
+            }
+            filtered.isEmpty() -> {
+                EmptyStateCard(
+                    icon = Icons.Default.ReceiptLong,
+                    title = "No Orders Found",
+                    message = "No stockist orders match this filter.",
+                    actionLabel = "Explore Medicines",
+                    onAction = onGoExplore
+                )
+            }
+            else -> {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
+                    items(filtered, key = { it.packageKey }) { order ->
+                        OrderSummaryCard(
+                            order = order,
+                            partyLabel = "Brand: ${order.sellerName}",
+                            onClick = { onOpenOrderDetail(order.packageKey) }
+                        )
+                    }
+                    item { Spacer(Modifier.height(16.dp)) }
                 }
-                item { Spacer(Modifier.height(16.dp)) }
             }
         }
     }
@@ -799,27 +1068,61 @@ private fun StockistOrdersTab(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StockistOrderDetailScreen(
-    orderId: Int,
+    orderKey: String,
+    user: UserAccount,
     environment: AppEnvironment,
+    baseUrl: String,
     viewModel: StockistViewModel,
     onBack: () -> Unit,
     onFeedback: (String, Boolean) -> Unit
 ) {
     val db by viewModel.demoState.collectAsState()
-    val order = db.orders.find { it.orderId == orderId }
+    val liveUi by viewModel.liveState.collectAsState()
+
+    val (liveOrderId, liveSellerId) = remember(orderKey) {
+        val parts = orderKey.split("::", limit = 2)
+        parts.firstOrNull().orEmpty() to parts.getOrNull(1).orEmpty()
+    }
+
+    LaunchedEffect(orderKey, environment, baseUrl) {
+        if (environment == AppEnvironment.LIVE && liveOrderId.isNotBlank() && liveSellerId.isNotBlank()) {
+            viewModel.loadLiveOrderDetail(baseUrl, liveOrderId, liveSellerId)
+        }
+    }
+
+    val order = if (environment == AppEnvironment.DEMO) {
+        db.orders.find { it.orderId == orderKey.toIntOrNull() }
+    } else {
+        liveUi.orders.find { it.packageKey == orderKey }
+            ?: liveUi.selectedOrderDetail?.takeIf { it.packageKey == orderKey }
+    }
+
     var showCancelDialog by remember { mutableStateOf(false) }
+    var showReturnDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Order #$orderId") },
+                title = { Text("Order ${order?.displayOrderId ?: orderKey}") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } }
             )
         }
     ) { padding ->
         if (order == null) {
             Column(modifier = Modifier.padding(padding).padding(16.dp)) {
-                EmptyStateCard(Icons.Default.ReceiptLong, "Order Not Found", "Order #$orderId not found.", "Back", onBack)
+                if (environment == AppEnvironment.LIVE && liveUi.isLoadingOrders) {
+                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                } else {
+                    EmptyStateCard(
+                        icon = Icons.Default.ReceiptLong,
+                        title = "Order Not Found",
+                        message = liveUi.ordersError ?: "Order $orderKey not found.",
+                        actionLabel = "Back",
+                        onAction = onBack
+                    )
+                }
             }
             return@Scaffold
         }
@@ -835,13 +1138,16 @@ fun StockistOrderDetailScreen(
         ) {
             PharmaCard {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Order #${order.orderId}", style = MaterialTheme.typography.headlineSmall, color = NavyPrimary)
+                    Text("Order ${order.displayOrderId}", style = MaterialTheme.typography.headlineSmall, color = NavyPrimary)
                     OrderStatusChip(order.status)
                 }
                 Spacer(Modifier.height(6.dp))
                 KeyValueRow("Brand Seller", order.sellerName)
                 KeyValueRow("Order Date", Formatters.date(order.createdAt))
+                order.requestedDeliveryDate?.let { KeyValueRow("Requested Delivery", it) }
                 order.estimatedDeliveryDate?.let { KeyValueRow("Est. Delivery (Demo)", Formatters.date(it)) }
+                order.subtotalAmount?.let { KeyValueRow("Subtotal", Formatters.currency(it)) }
+                order.logisticsCost?.let { KeyValueRow("Logistics Cost", Formatters.currency(it)) }
                 order.rejectionReason?.let { KeyValueRow("Reason / Note", it, valueColor = StatusRejectedFg) }
             }
 
@@ -865,13 +1171,34 @@ fun StockistOrderDetailScreen(
                 }
             }
 
-            if (order.status == OrderStatus.PENDING || order.status == OrderStatus.CONFIRMED || order.status == OrderStatus.DISPATCHED) {
+            if (environment == AppEnvironment.DEMO &&
+                (order.status == OrderStatus.PENDING || order.status == OrderStatus.CONFIRMED || order.status == OrderStatus.DISPATCHED)
+            ) {
                 OutlinedButton(
                     onClick = { showCancelDialog = true },
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusRejectedFg),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Cancel Order Before Delivery")
+                }
+            }
+
+            if (environment == AppEnvironment.LIVE) {
+                if (order.status == OrderStatus.DELIVERED) {
+                    Button(
+                        onClick = { showReturnDialog = true },
+                        enabled = !liveUi.isSubmittingAction,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.AssignmentReturn, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Request Return for Package")
+                    }
+                } else if (order.status != OrderStatus.CANCELLED) {
+                    NoticeBanner(
+                        text = "In LIVE mode, status updates (confirm/dispatch/deliver/cancel) are controlled by the Brand seller or Administrator. Returns are enabled once DELIVERED.",
+                        isWarning = false
+                    )
                 }
             }
 
@@ -885,17 +1212,17 @@ fun StockistOrderDetailScreen(
         }
     }
 
-    if (showCancelDialog) {
+    if (showCancelDialog && order != null) {
         ReasonInputDialog(
-            title = "Cancel Order #$orderId?",
-            message = "Simulated Demo Policy: Orders cancelled before delivery release all reserved brand stock immediately with zero restocking fee (real cancellation rules require backend support).",
+            title = "Cancel Order #${order.orderId}?",
+            message = "Simulated Demo Policy: Orders cancelled before delivery release all reserved brand stock immediately.",
             fieldLabel = "Reason for Cancellation (Optional)",
             confirmLabel = "Confirm Cancel",
             onConfirm = { reason ->
-                viewModel.cancelOrder(environment, orderId, reason).fold(
+                viewModel.cancelOrder(environment, order.orderId, reason).fold(
                     onSuccess = {
                         showCancelDialog = false
-                        onFeedback("Order #$orderId cancelled; reserved brand stock released.", false)
+                        onFeedback("Order #${order.orderId} cancelled; reserved brand stock released.", false)
                     },
                     onFailure = { onFeedback(it.message ?: "Failed", true) }
                 )
@@ -903,11 +1230,42 @@ fun StockistOrderDetailScreen(
             onDismiss = { showCancelDialog = false }
         )
     }
+
+    if (showReturnDialog && order != null && !order.liveOrderId.isNullOrBlank() && !order.liveSellerId.isNullOrBlank()) {
+        ReasonInputDialog(
+            title = "Request Return for ${order.displayOrderId}",
+            message = "Submits a return request for all ${order.items.size} line item(s) in this delivered package to POST /api/pharmaos1/orders/returns.",
+            fieldLabel = "Return Reason *",
+            confirmLabel = "Submit Return",
+            requireReason = true,
+            isDestructive = false,
+            onConfirm = { reason ->
+                showReturnDialog = false
+                viewModel.submitReturnLive(
+                    baseUrl = baseUrl,
+                    buyerId = user.effectiveLiveId,
+                    orderId = order.liveOrderId,
+                    sellerId = order.liveSellerId,
+                    items = order.items,
+                    reason = reason
+                ) { res ->
+                    res.fold(
+                        onSuccess = { ret ->
+                            onFeedback("Return ${ret.returnOrderId ?: ""} submitted (${ret.status ?: "PENDING"}).", false)
+                        },
+                        onFailure = { onFeedback(it.message ?: "Return request failed", true) }
+                    )
+                }
+            },
+            onDismiss = { showReturnDialog = false }
+        )
+    }
 }
 
 @Composable
 private fun StockistProfileTab(
     user: UserAccount,
+    environment: AppEnvironment,
     onSaveProfile: (UserAccount) -> Unit
 ) {
     var editing by remember { mutableStateOf(false) }
@@ -936,14 +1294,26 @@ private fun StockistProfileTab(
             if (!editing) {
                 KeyValueRow("Shop Name", user.organizationName)
                 KeyValueRow("Owner Name", user.fullName)
-                KeyValueRow("Shop Address", user.address)
+                if (environment == AppEnvironment.LIVE) {
+                    KeyValueRow("Backend User ID", user.effectiveLiveId)
+                    KeyValueRow("Account Status", user.accountStatus)
+                } else {
+                    KeyValueRow("Shop Address", user.address)
+                    KeyValueRow("Phone", user.phone)
+                    KeyValueRow("Contact Person", "${user.contactPersonName} (${user.contactPersonPhone})")
+                    KeyValueRow("Form 20B License", user.licenseNumber)
+                    KeyValueRow("Attachments", user.attachedDocuments.joinToString())
+                }
                 KeyValueRow("Email", user.email)
-                KeyValueRow("Phone", user.phone)
-                KeyValueRow("Contact Person", "${user.contactPersonName} (${user.contactPersonPhone})")
-                KeyValueRow("Form 20B License", user.licenseNumber)
-                KeyValueRow("Attachments", user.attachedDocuments.joinToString())
                 Spacer(Modifier.height(10.dp))
-                Button(onClick = { editing = true }, modifier = Modifier.fillMaxWidth()) { Text("Edit Profile (Demo)") }
+                if (environment == AppEnvironment.LIVE) {
+                    NoticeBanner(
+                        text = "Profile editing and regulatory document upload are not available in LIVE mode yet (no backend endpoints).",
+                        isWarning = false
+                    )
+                } else {
+                    Button(onClick = { editing = true }, modifier = Modifier.fillMaxWidth()) { Text("Edit Profile (Demo)") }
+                }
             } else {
                 OutlinedTextField(value = shopName, onValueChange = { shopName = it }, label = { Text("Shop Name") }, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(6.dp))

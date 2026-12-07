@@ -55,8 +55,8 @@ object InventoryEngine {
         }
     }
 
-    fun groupCartBySeller(cartLines: List<CartLine>): Map<Int, List<CartLine>> {
-        return cartLines.groupBy { it.sellerId }
+    fun groupCartBySeller(cartLines: List<CartLine>): Map<String, List<CartLine>> {
+        return cartLines.groupBy { it.sellerGroupKey }
     }
 
     fun validateCartLines(
@@ -109,10 +109,10 @@ object InventoryEngine {
         val newOrders = mutableListOf<OrderRecord>()
         val newReservations = snapshot.reservations.toMutableList()
 
-        grouped.entries.forEachIndexed { index, (sellerId, lines) ->
+        grouped.entries.forEachIndexed { index, (_, lines) ->
             val orderId = nextOrderStartId + index
             val firstLine = lines.first()
-            val sellerAccount = sellerLookup[sellerId]
+            val sellerAccount = sellerLookup[firstLine.sellerId]
             val items = lines.map { line ->
                 OrderLineItem(
                     skuId = line.skuId,
@@ -134,7 +134,7 @@ object InventoryEngine {
                 buyerId = buyer.userId,
                 buyerName = buyer.organizationName,
                 buyerRole = buyer.role,
-                sellerId = sellerId,
+                sellerId = firstLine.sellerId,
                 sellerName = sellerAccount?.organizationName ?: firstLine.sellerName,
                 sellerRole = firstLine.sellerRole,
                 items = items,

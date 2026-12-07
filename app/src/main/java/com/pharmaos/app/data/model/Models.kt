@@ -16,8 +16,13 @@ data class UserAccount(
     val attachedDocuments: List<String>,
     val verificationStatus: VerificationStatus,
     val accountStatus: String = "ACTIVE",
-    val isEmptyDemoProfile: Boolean = false
-)
+    val isEmptyDemoProfile: Boolean = false,
+    val liveUserId: String? = null,
+    val liveDocVerificationStatus: String? = null,
+    val reviewerComments: String? = null
+) {
+    val effectiveLiveId: String get() = liveUserId ?: userId.toString()
+}
 
 data class DosageFormOffering(
     val skuId: String,
@@ -128,8 +133,15 @@ data class OrderRecord(
     val logisticsCost: Double?,
     val rejectionReason: String? = null,
     val deliveryDeducted: Boolean = false,
-    val statusHistory: List<OrderStatusEvent> = emptyList()
-)
+    val statusHistory: List<OrderStatusEvent> = emptyList(),
+    val liveOrderId: String? = null,
+    val liveSellerId: String? = null,
+    val liveBuyerId: String? = null,
+    val subtotalAmount: Double? = null
+) {
+    val displayOrderId: String get() = liveOrderId ?: orderId.toString()
+    val packageKey: String get() = if (liveOrderId != null) "${liveOrderId}::${liveSellerId.orEmpty()}" else orderId.toString()
+}
 
 data class CartLine(
     val skuId: String,
@@ -142,9 +154,13 @@ data class CartLine(
     val strength: String,
     val unitPrice: Double,
     val minOrderQuantity: Int,
-    val quantity: Int
+    val quantity: Int,
+    val liveSellerId: String? = null,
+    val productIdRaw: String? = null
 ) {
     val lineTotal: Double get() = quantity * unitPrice
+    val effectiveProductId: String get() = productIdRaw ?: skuId
+    val sellerGroupKey: String get() = liveSellerId ?: sellerId.toString()
 }
 
 data class DocumentSubmission(
@@ -157,7 +173,9 @@ data class DocumentSubmission(
     val attachmentName: String,
     val submittedAt: String,
     val status: VerificationStatus,
-    val reviewerComment: String = ""
+    val reviewerComment: String = "",
+    val liveUserId: String? = null,
+    val accountStatus: String? = null
 )
 
 data class ComplaintTicket(
@@ -208,7 +226,9 @@ data class FactoryOffer(
     val unitPrice: Double,
     val minOrderQuantity: Int?,
     val leadTimeDays: Int?,
-    val availableStock: Long
+    val availableStock: Long,
+    val liveSellerId: String? = null,
+    val casNumber: String? = null
 )
 
 data class SaltFormulationSummary(
@@ -233,5 +253,6 @@ data class BrandComparisonOffer(
     val minOrderQuantity: Int,
     val availableStock: Long,
     val schemeDetails: String?,
-    val imageLabels: List<String>
+    val imageLabels: List<String>,
+    val liveSellerId: String? = null
 )

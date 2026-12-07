@@ -1,5 +1,6 @@
 package com.pharmaos.app.navigation
 
+import android.net.Uri
 import com.pharmaos.app.data.model.UserRole
 
 sealed class Route(val path: String) {
@@ -22,9 +23,9 @@ sealed class Route(val path: String) {
         }
     }
     data object ManufacturerAddProduct : Route("mfg_add_product")
-    data class ManufacturerOrderDetail(val orderId: Int) : Route("mfg_order/$orderId") {
+    data class ManufacturerOrderDetail(val orderKey: String) : Route("mfg_order/${Uri.encode(orderKey)}") {
         companion object {
-            const val PATTERN = "mfg_order/{orderId}"
+            const val PATTERN = "mfg_order/{orderKey}"
         }
     }
 
@@ -41,9 +42,9 @@ sealed class Route(val path: String) {
         }
     }
     data object BrandCart : Route("brand_cart")
-    data class BrandOrderDetail(val orderId: Int) : Route("brand_order/$orderId") {
+    data class BrandOrderDetail(val orderKey: String) : Route("brand_order/${Uri.encode(orderKey)}") {
         companion object {
-            const val PATTERN = "brand_order/{orderId}"
+            const val PATTERN = "brand_order/{orderKey}"
         }
     }
     data object BrandProfile : Route("brand_profile")
@@ -59,9 +60,9 @@ sealed class Route(val path: String) {
         }
     }
     data object StockistCart : Route("stockist_cart")
-    data class StockistOrderDetail(val orderId: Int) : Route("stockist_order/$orderId") {
+    data class StockistOrderDetail(val orderKey: String) : Route("stockist_order/${Uri.encode(orderKey)}") {
         companion object {
-            const val PATTERN = "stockist_order/{orderId}"
+            const val PATTERN = "stockist_order/{orderKey}"
         }
     }
 

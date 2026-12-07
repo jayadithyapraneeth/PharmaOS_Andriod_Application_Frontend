@@ -3,6 +3,7 @@ package com.pharmaos.app.ui.admin
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,14 +21,15 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -39,6 +41,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,7 +52,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import com.pharmaos.app.core.theme.BorderOutline
 import com.pharmaos.app.core.theme.NavyPrimary
 import com.pharmaos.app.core.theme.StatusRejectedFg
 import com.pharmaos.app.core.theme.SurfaceBackground
@@ -83,6 +85,7 @@ private enum class AdminTab { DASHBOARD, DOCUMENTS, COMPLAINTS, PROFILE }
 fun AdminMainScreen(
     user: UserAccount,
     environment: AppEnvironment,
+    baseUrl: String,
     viewModel: AdminViewModel,
     onOpenDocumentDetail: (String) -> Unit,
     onOpenComplaintDetail: (String) -> Unit,
@@ -90,7 +93,20 @@ fun AdminMainScreen(
     onFeedback: (String, Boolean) -> Unit
 ) {
     val db by viewModel.demoState.collectAsState()
+    val liveUi by viewModel.liveState.collectAsState()
     var selectedTab by rememberSaveable { mutableStateOf(AdminTab.DASHBOARD) }
+
+    LaunchedEffect(environment, baseUrl) {
+        if (environment == AppEnvironment.LIVE) {
+            viewModel.loadPendingApprovalsLive(baseUrl)
+        }
+    }
+
+    LaunchedEffect(selectedTab, environment, baseUrl) {
+        if (environment == AppEnvironment.LIVE && (selectedTab == AdminTab.DASHBOARD || selectedTab == AdminTab.DOCUMENTS)) {
+            viewModel.loadPendingApprovalsLive(baseUrl)
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -98,10 +114,19 @@ fun AdminMainScreen(
                 title = {
                     Column {
                         Text(user.organizationName, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                        Text("Administrator Governance", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        Text(
+                            if (environment == AppEnvironment.LIVE) "Administrator Governance • LIVE" else "Administrator Governance",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
                     }
                 },
                 actions = {
+                    if (environment == AppEnvironment.LIVE) {
+                        IconButton(onClick = { viewModel.loadPendingApprovalsLive(baseUrl) }) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Refresh LIVE Approvals")
+                        }
+                    }
                     IconButton(onClick = onOpenSettings) {
                         Icon(Icons.Default.Settings, contentDescription = "Environment Config")
                     }
@@ -119,8 +144,8 @@ fun AdminMainScreen(
                 NavigationBarItem(
                     selected = selectedTab == AdminTab.DOCUMENTS,
                     onClick = { selectedTab = AdminTab.DOCUMENTS },
-                    icon = { Icon(Icons.Default.Description, contentDescription = "Documents") },
-                    label = { Text("Documents") }
+                    icon = { Icon(Icons.Default.Description, contentDescription = "Approvals") },
+                    label = { Text(if (environment == AppEnvironment.LIVE) "Approvals" else "Documents") }
                 )
                 NavigationBarItem(
                     selected = selectedTab == AdminTab.COMPLAINTS,
@@ -143,24 +168,24 @@ fun AdminMainScreen(
                 .background(SurfaceBackground)
                 .padding(padding)
         ) {
-            if (environment == AppEnvironment.LIVE) {
-                NoticeBanner(
-                    text = "LIVE Mode: Administrator verification & complaint endpoints are NOT IMPLEMENTED IN CURRENT BACKEND. Switch to DEMO mode to review sample submissions.",
-                    isWarning = true,
-                    modifier = Modifier.padding(12.dp)
-                )
-            }
             when (selectedTab) {
                 AdminTab.DASHBOARD -> AdminDashboardTab(
+                    environment = environment,
                     db = db,
+                    liveUi = liveUi,
+                    onRetryLive = { viewModel.loadPendingApprovalsLive(baseUrl) },
                     onGoDocuments = { selectedTab = AdminTab.DOCUMENTS },
                     onGoComplaints = { selectedTab = AdminTab.COMPLAINTS }
                 )
                 AdminTab.DOCUMENTS -> AdminDocumentsTab(
+                    environment = environment,
                     db = db,
+                    liveUi = liveUi,
+                    onRetryLive = { viewModel.loadPendingApprovalsLive(baseUrl) },
                     onOpenDocumentDetail = onOpenDocumentDetail
                 )
                 AdminTab.COMPLAINTS -> AdminComplaintsTab(
+                    environment = environment,
                     db = db,
                     onOpenComplaintDetail = onOpenComplaintDetail
                 )
@@ -176,10 +201,69 @@ fun AdminMainScreen(
 
 @Composable
 private fun AdminDashboardTab(
+    environment: AppEnvironment,
     db: DemoDatabaseState,
+    liveUi: AdminLiveUiState,
+    onRetryLive: () -> Unit,
     onGoDocuments: () -> Unit,
     onGoComplaints: () -> Unit
 ) {
+    if (environment == AppEnvironment.LIVE) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item { Spacer(Modifier.height(4.dp)) }
+
+            if (liveUi.errorMessage != null) {
+                item {
+                    PharmaCard(borderColor = StatusRejectedFg.copy(alpha = 0.5f)) {
+                        Text(liveUi.errorMessage, style = MaterialTheme.typography.bodySmall, color = StatusRejectedFg)
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedButton(onClick = onRetryLive) { Text("Retry LIVE Sync") }
+                    }
+                }
+            }
+
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    MetricCard(
+                        title = "Pending Approvals",
+                        value = liveUi.pendingApprovals.size.toString(),
+                        subtitle = "GET /admin/pending-approvals",
+                        accentColor = NavyPrimary,
+                        modifier = Modifier.weight(1f),
+                        onClick = onGoDocuments
+                    )
+                    MetricCard(
+                        title = "Complaints",
+                        value = "N/A",
+                        subtitle = "Not in LIVE backend yet",
+                        accentColor = TextMuted,
+                        modifier = Modifier.weight(1f),
+                        onClick = onGoComplaints
+                    )
+                }
+            }
+
+            item {
+                Button(onClick = onGoDocuments, modifier = Modifier.fillMaxWidth()) {
+                    Text("Review Pending Account Approvals")
+                }
+            }
+
+            item {
+                NoticeBanner(
+                    text = "LIVE Governance Scope: Account approval, rejection, and document verification status updates are connected to Spring Boot. Complaints queue, audit log listing, and all-user directory queries are not available in LIVE mode yet.",
+                    isWarning = false
+                )
+            }
+            item { Spacer(Modifier.height(16.dp)) }
+        }
+        return
+    }
+
+    // DEMO mode
     val activeDocs = db.documents.count { it.status == VerificationStatus.PENDING }
     val pendingComplaints = db.complaints.count {
         it.status == ComplaintStatus.OPEN || it.status == ComplaintStatus.UNDER_REVIEW || it.status == ComplaintStatus.ESCALATED
@@ -237,9 +321,69 @@ private fun AdminDashboardTab(
 
 @Composable
 private fun AdminDocumentsTab(
+    environment: AppEnvironment,
     db: DemoDatabaseState,
+    liveUi: AdminLiveUiState,
+    onRetryLive: () -> Unit,
     onOpenDocumentDetail: (String) -> Unit
 ) {
+    if (environment == AppEnvironment.LIVE) {
+        Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+            Spacer(Modifier.height(8.dp))
+            NoticeBanner(
+                text = "Showing LIVE accounts currently in PENDING_VERIFICATION from GET /api/pharmaos1/admin/pending-approvals.",
+                isWarning = false
+            )
+            Spacer(Modifier.height(8.dp))
+            when {
+                liveUi.isLoading && liveUi.pendingApprovals.isEmpty() -> {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                }
+                liveUi.errorMessage != null && liveUi.pendingApprovals.isEmpty() -> {
+                    EmptyStateCard(
+                        icon = Icons.Default.Description,
+                        title = "Failed to Load Approvals",
+                        message = liveUi.errorMessage,
+                        actionLabel = "Retry",
+                        onAction = onRetryLive
+                    )
+                }
+                liveUi.pendingApprovals.isEmpty() -> {
+                    EmptyStateCard(
+                        icon = Icons.Default.Description,
+                        title = "No Pending Approvals",
+                        message = "All registered LIVE accounts have already been reviewed.",
+                        actionLabel = "Refresh",
+                        onAction = onRetryLive
+                    )
+                }
+                else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
+                    items(liveUi.pendingApprovals, key = { it.liveUserId ?: it.id }) { doc ->
+                        val keyId = doc.liveUserId ?: doc.id
+                        PharmaCard(onClick = { onOpenDocumentDetail(keyId) }) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(doc.companyName, style = MaterialTheme.typography.titleMedium, color = NavyPrimary)
+                                    Text("${doc.userRole.displayName} • ID: $keyId", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                DocVerificationChip(doc.status)
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "Account: ${doc.accountStatus ?: "PENDING_VERIFICATION"} • Registered ${Formatters.date(doc.submittedAt)}",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                    item { Spacer(Modifier.height(16.dp)) }
+                }
+            }
+        }
+        return
+    }
+
+    // DEMO mode
     var statusFilter by remember { mutableStateOf<VerificationStatus?>(null) }
     val filtered = if (statusFilter == null) db.documents else db.documents.filter { it.status == statusFilter }
 
@@ -285,11 +429,174 @@ private fun AdminDocumentsTab(
 fun AdminDocumentDetailScreen(
     docId: String,
     environment: AppEnvironment,
+    baseUrl: String,
     viewModel: AdminViewModel,
     onBack: () -> Unit,
     onFeedback: (String, Boolean) -> Unit
 ) {
     val db by viewModel.demoState.collectAsState()
+    val liveUi by viewModel.liveState.collectAsState()
+
+    if (environment == AppEnvironment.LIVE) {
+        LaunchedEffect(environment, baseUrl, docId) {
+            if (liveUi.pendingApprovals.isEmpty()) {
+                viewModel.loadPendingApprovalsLive(baseUrl)
+            }
+        }
+        val doc = liveUi.pendingApprovals.find { it.liveUserId == docId || it.id == docId }
+        var comment by remember(doc?.reviewerComment) { mutableStateOf(doc?.reviewerComment ?: "") }
+        var confirmApprove by remember { mutableStateOf(false) }
+        var showRejectDialog by remember { mutableStateOf(false) }
+
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text("Account Review: $docId") },
+                    navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } }
+                )
+            }
+        ) { padding ->
+            if (liveUi.isLoading && doc == null) {
+                Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                return@Scaffold
+            }
+            if (doc == null) {
+                Column(modifier = Modifier.padding(padding).padding(16.dp)) {
+                    EmptyStateCard(
+                        icon = Icons.Default.Description,
+                        title = "Account Not in Pending Queue",
+                        message = liveUi.errorMessage ?: "Account $docId was not found in pending approvals (it may already be approved or rejected).",
+                        actionLabel = "Back",
+                        onAction = onBack
+                    )
+                }
+                return@Scaffold
+            }
+
+            val targetUserId = doc.liveUserId ?: doc.id
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(SurfaceBackground)
+                    .padding(padding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                PharmaCard {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(doc.companyName, style = MaterialTheme.typography.titleLarge, color = NavyPrimary)
+                        DocVerificationChip(doc.status)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    KeyValueRow("Backend User ID", targetUserId)
+                    KeyValueRow("User Role", doc.userRole.displayName)
+                    KeyValueRow("Account Status", doc.accountStatus ?: "PENDING_VERIFICATION")
+                    KeyValueRow("Registered At", Formatters.dateTime(doc.submittedAt))
+                    if (doc.reviewerComment.isNotBlank()) {
+                        KeyValueRow("Reviewer Comment", doc.reviewerComment)
+                    }
+                }
+
+                NoticeBanner(
+                    text = "Uploaded regulatory document files/previews are not available in LIVE mode yet (no backend file storage endpoint).",
+                    isWarning = false
+                )
+
+                OutlinedTextField(
+                    value = comment,
+                    onValueChange = { comment = it },
+                    label = { Text("Reviewer Comment / Audit Note") },
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                PharmaCard {
+                    Text("Update Document Verification Status", style = MaterialTheme.typography.titleSmall, color = NavyPrimary)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        VerificationStatus.entries.forEach { st ->
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.updateDocumentStatusLive(baseUrl, targetUserId, st, comment.ifBlank { null }) { res ->
+                                        res.fold(
+                                            onSuccess = { onFeedback("Document status updated to ${st.name}.", false) },
+                                            onFailure = { onFeedback(it.message ?: "Failed", true) }
+                                        )
+                                    }
+                                },
+                                enabled = !liveUi.isSubmittingAction,
+                                modifier = Modifier.weight(1f)
+                            ) { Text(st.label) }
+                        }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { showRejectDialog = true },
+                        enabled = !liveUi.isSubmittingAction,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusRejectedFg),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Reject Account") }
+                    Button(
+                        onClick = { confirmApprove = true },
+                        enabled = !liveUi.isSubmittingAction,
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Approve Account") }
+                }
+            }
+        }
+
+        if (confirmApprove && doc != null) {
+            val targetUserId = doc.liveUserId ?: doc.id
+            ConfirmationDialog(
+                title = "Approve LIVE Account $targetUserId?",
+                message = "Activates ${doc.companyName} (accountStatus -> ACTIVE, documentVerificationStatus -> APPROVED) on the Spring Boot server.",
+                confirmLabel = "Approve Account",
+                onConfirm = {
+                    confirmApprove = false
+                    viewModel.approveUserLive(baseUrl, targetUserId, comment.ifBlank { null }) { res ->
+                        res.fold(
+                            onSuccess = {
+                                onFeedback("Account $targetUserId approved.", false)
+                                onBack()
+                            },
+                            onFailure = { onFeedback(it.message ?: "Approval failed", true) }
+                        )
+                    }
+                },
+                onDismiss = { confirmApprove = false }
+            )
+        }
+
+        if (showRejectDialog && doc != null) {
+            val targetUserId = doc.liveUserId ?: doc.id
+            ReasonInputDialog(
+                title = "Reject LIVE Account $targetUserId",
+                message = "Marks this account REJECTED on the server and records reviewer comments.",
+                fieldLabel = "Rejection Reason *",
+                confirmLabel = "Reject Account",
+                requireReason = true,
+                onConfirm = { reason ->
+                    showRejectDialog = false
+                    viewModel.rejectUserLive(baseUrl, targetUserId, reason) { res ->
+                        res.fold(
+                            onSuccess = {
+                                onFeedback("Account $targetUserId rejected.", false)
+                                onBack()
+                            },
+                            onFailure = { onFeedback(it.message ?: "Rejection failed", true) }
+                        )
+                    }
+                },
+                onDismiss = { showRejectDialog = false }
+            )
+        }
+        return
+    }
+
+    // --- DEMO mode ---
     val doc = db.documents.find { it.id == docId }
     var comment by remember(doc?.reviewerComment) { mutableStateOf(doc?.reviewerComment ?: "") }
     var confirmApprove by remember { mutableStateOf(false) }
@@ -409,9 +716,21 @@ fun AdminDocumentDetailScreen(
 
 @Composable
 private fun AdminComplaintsTab(
+    environment: AppEnvironment,
     db: DemoDatabaseState,
     onOpenComplaintDetail: (String) -> Unit
 ) {
+    if (environment == AppEnvironment.LIVE) {
+        Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+            EmptyStateCard(
+                icon = Icons.Default.ReportProblem,
+                title = "Not Available in LIVE Mode Yet",
+                message = "Complaint filing and resolution endpoints are not implemented in the Spring Boot backend. Switch to DEMO mode to inspect sample complaints."
+            )
+        }
+        return
+    }
+
     var statusFilter by remember { mutableStateOf<ComplaintStatus?>(null) }
     val filtered = if (statusFilter == null) db.complaints else db.complaints.filter { it.status == statusFilter }
 
@@ -468,7 +787,7 @@ fun AdminComplaintDetailScreen(
     onFeedback: (String, Boolean) -> Unit
 ) {
     val db by viewModel.demoState.collectAsState()
-    val cmp = db.complaints.find { it.id == complaintId }
+    val cmp = if (environment == AppEnvironment.DEMO) db.complaints.find { it.id == complaintId } else null
     var noteInput by remember { mutableStateOf("") }
     var resolveTarget by remember { mutableStateOf<ComplaintStatus?>(null) }
 
@@ -480,6 +799,19 @@ fun AdminComplaintDetailScreen(
             )
         }
     ) { padding ->
+        if (environment == AppEnvironment.LIVE) {
+            Column(modifier = Modifier.padding(padding).padding(16.dp)) {
+                EmptyStateCard(
+                    icon = Icons.Default.ReportProblem,
+                    title = "Not Available in LIVE Mode Yet",
+                    message = "Complaint endpoints are not implemented in the Spring Boot backend.",
+                    actionLabel = "Back",
+                    onAction = onBack
+                )
+            }
+            return@Scaffold
+        }
+
         if (cmp == null) {
             Column(modifier = Modifier.padding(padding).padding(16.dp)) {
                 EmptyStateCard(Icons.Default.ReportProblem, "Complaint Not Found", "Ticket $complaintId not found.", "Back", onBack)
@@ -647,9 +979,14 @@ private fun AdminProfileTab(
             Spacer(Modifier.height(8.dp))
             KeyValueRow("Name", user.fullName)
             KeyValueRow("Department", user.organizationName)
+            if (environment == AppEnvironment.LIVE) {
+                KeyValueRow("Backend User ID", user.effectiveLiveId)
+                KeyValueRow("Account Status", user.accountStatus)
+            } else {
+                KeyValueRow("Auth Code", user.licenseNumber)
+            }
             KeyValueRow("Email", user.email)
             KeyValueRow("Role", user.role.displayName)
-            KeyValueRow("Auth Code", user.licenseNumber)
             Spacer(Modifier.height(12.dp))
             OutlinedButton(onClick = { showPwdDialog = true }, modifier = Modifier.fillMaxWidth()) {
                 Text("Password Management")
@@ -666,9 +1003,9 @@ private fun AdminProfileTab(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     NoticeBanner(
                         text = if (environment == AppEnvironment.LIVE) {
-                            "Password updates are NOT IMPLEMENTED IN CURRENT BACKEND and cannot be executed in LIVE mode."
+                            "Password changes are not available in LIVE mode yet (no backend password update endpoint)."
                         } else {
-                            "Password rotation is NOT IMPLEMENTED IN CURRENT BACKEND. Demo mode validates input locally without persisting real server credentials."
+                            "Password rotation is not implemented in LIVE backend. Demo mode validates input locally without persisting real server credentials."
                         },
                         isWarning = true
                     )

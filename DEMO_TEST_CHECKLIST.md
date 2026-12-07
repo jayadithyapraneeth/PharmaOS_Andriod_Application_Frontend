@@ -28,7 +28,7 @@ All business logic, state transitions, and UI screens listed below have been imp
 | 12 | Stockist salt search, dosage/strength/price/MOQ filters, and brand sorting reorder actual results | `StockistScreens.kt` | Pending emulator run |
 | 13 | Brand generic material search, filters, and factory comparison sorting work; unavailable fields show `"Not available yet"` | `BrandScreens.kt`, `PharmaCatalogRepository` | Pending emulator run |
 | 14 | Admin document approval/rejection & complaint priority/notes/escalation/resolution update shared records | `AdminScreens.kt`, `DemoDataStore.kt`, `InventoryEngineTest.kt` | Pending `./gradlew test` & emulator |
-| 15 | `DEMO` vs `LIVE` environment separation (no silent fallback to demo data on LIVE error) | `AppPreferences.kt`, `Repositories.kt`, `SettingsScreen.kt` | Pending emulator run |
+| 15 | `DEMO` vs `LIVE` environment separation (no silent fallback to demo data on LIVE error) | `AppPreferences.kt`, `LiveAuthStore.kt`, `Repositories.kt`, `SettingsScreen.kt`, `LIVE_TEST_CHECKLIST.md` | Pending emulator run |
 | 16 | Reset Demo Data restores all seeded records cleanly | `DemoDataStore.resetDemoData()`, `SettingsScreen.kt` | Pending emulator run |
 
 ---

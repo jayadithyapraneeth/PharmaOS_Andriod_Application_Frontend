@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -63,6 +64,37 @@ fun PharmaOsApp(container: AppContainer) {
     val currentUser by sessionVm.currentUser.collectAsState()
     val demoState by sessionVm.demoState.collectAsState()
     val feedback by sessionVm.feedback.collectAsState()
+    val isAuthLoading by sessionVm.isAuthLoading.collectAsState()
+    val liveRegistrationReceipt by sessionVm.liveRegistrationReceipt.collectAsState()
+    val isTestingConnection by sessionVm.isTestingConnection.collectAsState()
+    val connectionDiagnostics by sessionVm.connectionDiagnostics.collectAsState()
+
+    LaunchedEffect(sessionVm) {
+        sessionVm.registerSessionResetListener {
+            mfgVm.clearLiveSessionData()
+            brandVm.clearLiveSessionData()
+            stockistVm.clearLiveSessionData()
+            adminVm.clearLiveSessionData()
+        }
+    }
+
+    LaunchedEffect(currentUser, environment) {
+        if (currentUser == null) {
+            val route = navController.currentBackStackEntry?.destination?.route
+            val isPublicRoute = route == null ||
+                route == Route.Welcome.path ||
+                route == Route.Login.path ||
+                route == Route.RegisterRoleSelect.path ||
+                route == Route.RegisterForm.PATTERN ||
+                route == Route.DemoSelector.path ||
+                route == Route.Settings.path
+            if (!isPublicRoute) {
+                navController.navigate(Route.Welcome.path) {
+                    popUpTo(Route.Welcome.path) { inclusive = true }
+                }
+            }
+        }
+    }
 
     fun navigateToRoleRoot(role: UserRole) {
         val target = when (role) {
@@ -110,17 +142,22 @@ fun PharmaOsApp(container: AppContainer) {
 
             composable(Route.Login.path) {
                 LoginScreen(
+                    environment = environment,
+                    isLoading = isAuthLoading,
                     onBack = { navController.popBackStack() },
                     onLoginSubmit = { id, pwd ->
-                        val user = sessionVm.loginWithCredentials(id, pwd)
-                        if (user != null) navigateToRoleRoot(user.role)
+                        sessionVm.loginWithCredentials(id, pwd) { user ->
+                            if (user != null) navigateToRoleRoot(user.role)
+                        }
                     },
-                    onOpenDemoAccess = { navController.navigate(Route.DemoSelector.path) }
+                    onOpenDemoAccess = { navController.navigate(Route.DemoSelector.path) },
+                    onOpenSettings = { navController.navigate(Route.Settings.path) }
                 )
             }
 
             composable(Route.RegisterRoleSelect.path) {
                 RegisterRoleSelectScreen(
+                    environment = environment,
                     onBack = { navController.popBackStack() },
                     onSelectRole = { role -> navController.navigate(Route.RegisterForm(role).path) },
                     onAdminDemoAccess = { navController.navigate(Route.DemoSelector.path) }
@@ -134,11 +171,22 @@ fun PharmaOsApp(container: AppContainer) {
                 val roleName = entry.arguments?.getString("role") ?: UserRole.STOCKIST.name
                 val role = runCatching { UserRole.valueOf(roleName) }.getOrDefault(UserRole.STOCKIST)
                 RegistrationFormScreen(
+                    environment = environment,
                     role = role,
+                    isLoading = isAuthLoading,
+                    registrationReceipt = liveRegistrationReceipt,
+                    onDismissReceiptToLogin = {
+                        sessionVm.clearRegistrationReceipt()
+                        navController.navigate(Route.Login.path) {
+                            popUpTo(Route.Welcome.path) { inclusive = false }
+                            launchSingleTop = true
+                        }
+                    },
                     onBack = { navController.popBackStack() },
-                    onSubmitRegistration = { full, org, email, phone, addr, lic, r ->
-                        val created = sessionVm.registerDemoAccount(full, org, email, phone, addr, lic, r)
-                        if (created != null) navigateToRoleRoot(created.role)
+                    onSubmitRegistration = { full, org, email, phone, addr, lic, pwd, r ->
+                        sessionVm.registerAccount(full, org, email, phone, addr, lic, pwd, r) { created ->
+                            navigateToRoleRoot(created.role)
+                        }
                     }
                 )
             }
@@ -160,9 +208,12 @@ fun PharmaOsApp(container: AppContainer) {
                     baseUrl = baseUrl,
                     nearExpiryThresholdDays = thresholdDays,
                     currentUser = currentUser,
+                    isTestingConnection = isTestingConnection,
+                    connectionDiagnostics = connectionDiagnostics,
                     onBack = { navController.popBackStack() },
                     onChangeEnvironment = sessionVm::setEnvironment,
                     onSaveBaseUrl = sessionVm::setBaseUrl,
+                    onTestConnection = sessionVm::testServerConnection,
                     onSaveThresholdDays = sessionVm::setNearExpiryThresholdDays,
                     onResetDemoData = sessionVm::resetDemoData,
                     onSwitchDemoRole = { navController.navigate(Route.DemoSelector.path) },
@@ -181,14 +232,17 @@ fun PharmaOsApp(container: AppContainer) {
                 ManufacturerMainScreen(
                     user = user,
                     environment = environment,
+                    baseUrl = baseUrl,
                     nearExpiryThresholdDays = thresholdDays,
+                    isRefreshingAuth = isAuthLoading,
+                    onRefreshAccountStatus = sessionVm::refreshLiveSession,
                     viewModel = mfgVm,
                     onOpenProductDetail = { pid ->
                         navController.navigate(Route.ManufacturerProductDetail(Uri.encode(pid)).path)
                     },
                     onOpenAddProduct = { navController.navigate(Route.ManufacturerAddProduct.path) },
-                    onOpenOrderDetail = { oid ->
-                        navController.navigate(Route.ManufacturerOrderDetail(oid).path)
+                    onOpenOrderDetail = { orderKey ->
+                        navController.navigate(Route.ManufacturerOrderDetail(orderKey).path)
                     },
                     onUpdateProfile = sessionVm::updateProfile,
                     onOpenSettings = { navController.navigate(Route.Settings.path) },
@@ -206,6 +260,7 @@ fun PharmaOsApp(container: AppContainer) {
                     productId = pid,
                     user = user,
                     environment = environment,
+                    baseUrl = baseUrl,
                     viewModel = mfgVm,
                     onBack = { navController.popBackStack() },
                     onFeedback = sessionVm::showMessage
@@ -217,6 +272,7 @@ fun PharmaOsApp(container: AppContainer) {
                 AddGenericMedicineWizardScreen(
                     user = user,
                     environment = environment,
+                    baseUrl = baseUrl,
                     viewModel = mfgVm,
                     onBack = { navController.popBackStack() },
                     onSuccess = { msg ->
@@ -229,12 +285,15 @@ fun PharmaOsApp(container: AppContainer) {
 
             composable(
                 route = Route.ManufacturerOrderDetail.PATTERN,
-                arguments = listOf(navArgument("orderId") { type = NavType.IntType })
+                arguments = listOf(navArgument("orderKey") { type = NavType.StringType })
             ) { entry ->
-                val oid = entry.arguments?.getInt("orderId") ?: -1
+                val user = currentUser ?: return@composable
+                val orderKey = Uri.decode(entry.arguments?.getString("orderKey").orEmpty())
                 ManufacturerOrderDetailScreen(
-                    orderId = oid,
+                    orderKey = orderKey,
+                    user = user,
                     environment = environment,
+                    baseUrl = baseUrl,
                     viewModel = mfgVm,
                     onBack = { navController.popBackStack() },
                     onFeedback = sessionVm::showMessage
@@ -248,6 +307,9 @@ fun PharmaOsApp(container: AppContainer) {
                     user = user,
                     environment = environment,
                     baseUrl = baseUrl,
+                    nearExpiryThresholdDays = thresholdDays,
+                    isRefreshingAuth = isAuthLoading,
+                    onRefreshAccountStatus = sessionVm::refreshLiveSession,
                     viewModel = brandVm,
                     onOpenProductDetail = { skuId ->
                         navController.navigate(Route.BrandProductDetail(Uri.encode(skuId)).path)
@@ -257,9 +319,12 @@ fun PharmaOsApp(container: AppContainer) {
                         navController.navigate(Route.BrandSupplierCompare(Uri.encode(generic)).path)
                     },
                     onOpenCart = { navController.navigate(Route.BrandCart.path) },
-                    onOpenOrderDetail = { oid -> navController.navigate(Route.BrandOrderDetail(oid).path) },
+                    onOpenOrderDetail = { orderKey ->
+                        navController.navigate(Route.BrandOrderDetail(orderKey).path)
+                    },
                     onOpenProfile = { navController.navigate(Route.BrandProfile.path) },
-                    onOpenSettings = { navController.navigate(Route.Settings.path) }
+                    onOpenSettings = { navController.navigate(Route.Settings.path) },
+                    onFeedback = sessionVm::showMessage
                 )
             }
 
@@ -273,6 +338,7 @@ fun PharmaOsApp(container: AppContainer) {
                     skuId = skuId,
                     user = user,
                     environment = environment,
+                    baseUrl = baseUrl,
                     viewModel = brandVm,
                     onBack = { navController.popBackStack() },
                     onFeedback = sessionVm::showMessage
@@ -284,6 +350,7 @@ fun PharmaOsApp(container: AppContainer) {
                 AddBrandProductWizardScreen(
                     user = user,
                     environment = environment,
+                    baseUrl = baseUrl,
                     viewModel = brandVm,
                     onBack = { navController.popBackStack() },
                     onSuccess = { msg ->
@@ -315,6 +382,7 @@ fun PharmaOsApp(container: AppContainer) {
                 BrandPurchasingCartScreen(
                     user = user,
                     environment = environment,
+                    baseUrl = baseUrl,
                     viewModel = brandVm,
                     onBack = { navController.popBackStack() },
                     onOrdersPlaced = {
@@ -326,14 +394,15 @@ fun PharmaOsApp(container: AppContainer) {
 
             composable(
                 route = Route.BrandOrderDetail.PATTERN,
-                arguments = listOf(navArgument("orderId") { type = NavType.IntType })
+                arguments = listOf(navArgument("orderKey") { type = NavType.StringType })
             ) { entry ->
                 val user = currentUser ?: return@composable
-                val oid = entry.arguments?.getInt("orderId") ?: -1
+                val orderKey = Uri.decode(entry.arguments?.getString("orderKey").orEmpty())
                 BrandOrderDetailScreen(
-                    orderId = oid,
+                    orderKey = orderKey,
                     currentUser = user,
                     environment = environment,
+                    baseUrl = baseUrl,
                     viewModel = brandVm,
                     onBack = { navController.popBackStack() },
                     onFeedback = sessionVm::showMessage
@@ -344,6 +413,7 @@ fun PharmaOsApp(container: AppContainer) {
                 val user = currentUser ?: return@composable
                 BrandProfileScreen(
                     user = user,
+                    environment = environment,
                     onBack = { navController.popBackStack() },
                     onSaveProfile = sessionVm::updateProfile
                 )
@@ -357,6 +427,8 @@ fun PharmaOsApp(container: AppContainer) {
                     environment = environment,
                     baseUrl = baseUrl,
                     nearExpiryThresholdDays = thresholdDays,
+                    isRefreshingAuth = isAuthLoading,
+                    onRefreshAccountStatus = sessionVm::refreshLiveSession,
                     viewModel = stockistVm,
                     onOpenBrandCompare = { salt, strength, form ->
                         navController.navigate(
@@ -364,7 +436,9 @@ fun PharmaOsApp(container: AppContainer) {
                         )
                     },
                     onOpenCart = { navController.navigate(Route.StockistCart.path) },
-                    onOpenOrderDetail = { oid -> navController.navigate(Route.StockistOrderDetail(oid).path) },
+                    onOpenOrderDetail = { orderKey ->
+                        navController.navigate(Route.StockistOrderDetail(orderKey).path)
+                    },
                     onUpdateProfile = sessionVm::updateProfile,
                     onOpenSettings = { navController.navigate(Route.Settings.path) },
                     onFeedback = sessionVm::showMessage
@@ -400,6 +474,7 @@ fun PharmaOsApp(container: AppContainer) {
                 StockistCartCheckoutScreen(
                     user = user,
                     environment = environment,
+                    baseUrl = baseUrl,
                     viewModel = stockistVm,
                     onBack = { navController.popBackStack() },
                     onOrdersSubmitted = {
@@ -411,12 +486,15 @@ fun PharmaOsApp(container: AppContainer) {
 
             composable(
                 route = Route.StockistOrderDetail.PATTERN,
-                arguments = listOf(navArgument("orderId") { type = NavType.IntType })
+                arguments = listOf(navArgument("orderKey") { type = NavType.StringType })
             ) { entry ->
-                val oid = entry.arguments?.getInt("orderId") ?: -1
+                val user = currentUser ?: return@composable
+                val orderKey = Uri.decode(entry.arguments?.getString("orderKey").orEmpty())
                 StockistOrderDetailScreen(
-                    orderId = oid,
+                    orderKey = orderKey,
+                    user = user,
                     environment = environment,
+                    baseUrl = baseUrl,
                     viewModel = stockistVm,
                     onBack = { navController.popBackStack() },
                     onFeedback = sessionVm::showMessage
@@ -429,6 +507,7 @@ fun PharmaOsApp(container: AppContainer) {
                 AdminMainScreen(
                     user = user,
                     environment = environment,
+                    baseUrl = baseUrl,
                     viewModel = adminVm,
                     onOpenDocumentDetail = { docId ->
                         navController.navigate(Route.AdminDocumentDetail(Uri.encode(docId)).path)
@@ -449,6 +528,7 @@ fun PharmaOsApp(container: AppContainer) {
                 AdminDocumentDetailScreen(
                     docId = docId,
                     environment = environment,
+                    baseUrl = baseUrl,
                     viewModel = adminVm,
                     onBack = { navController.popBackStack() },
                     onFeedback = sessionVm::showMessage

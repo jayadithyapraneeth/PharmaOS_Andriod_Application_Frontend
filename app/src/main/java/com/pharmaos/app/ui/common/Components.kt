@@ -472,6 +472,71 @@ fun NoticeBanner(
 }
 
 @Composable
+fun PendingAccountBanner(
+    accountStatus: String,
+    reviewerComments: String?,
+    onRefreshStatus: () -> Unit,
+    isRefreshing: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val isRejected = accountStatus.equals("REJECTED", ignoreCase = true)
+    val bg = if (isRejected) StatusRejectedBg else WarningBg
+    val fg = if (isRejected) StatusRejectedFg else WarningFg
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(8.dp),
+        color = bg,
+        border = BorderStroke(1.dp, fg.copy(alpha = 0.25f))
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.WarningAmber,
+                    contentDescription = null,
+                    tint = fg,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (isRejected) {
+                        "Account Rejected ($accountStatus)"
+                    } else {
+                        "Account Verification Pending ($accountStatus)"
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = fg
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = if (isRejected) {
+                    "Your LIVE account cannot trade or manage inventory."
+                } else {
+                    "Catalog browsing is available, while creating products, managing batches, and submitting checkout orders require Administrator approval (ACTIVE status)."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = fg
+            )
+            if (!reviewerComments.isNullOrBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Reviewer note: $reviewerComments",
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                    color = fg
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = onRefreshStatus,
+                enabled = !isRefreshing
+            ) {
+                Text(if (isRefreshing) "Refreshing Status..." else "Refresh Account Status")
+            }
+        }
+    }
+}
+
+@Composable
 fun ConfirmationDialog(
     title: String,
     message: String,

@@ -1,6 +1,5 @@
 package com.pharmaos.app.ui.auth
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,7 +20,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Factory
-import androidx.compose.material.icons.filled.LocalPharmacy
 import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Storefront
@@ -29,6 +27,7 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,9 +59,12 @@ import com.pharmaos.app.core.theme.SurfaceBackground
 import com.pharmaos.app.core.theme.TealAccent
 import com.pharmaos.app.core.theme.TextMuted
 import com.pharmaos.app.core.theme.TextSecondary
+import com.pharmaos.app.data.model.AppEnvironment
 import com.pharmaos.app.data.model.UserAccount
 import com.pharmaos.app.data.model.UserRole
+import com.pharmaos.app.ui.LiveRegistrationReceipt
 import com.pharmaos.app.ui.common.DocVerificationChip
+import com.pharmaos.app.ui.common.KeyValueRow
 import com.pharmaos.app.ui.common.NoticeBanner
 import com.pharmaos.app.ui.common.PharmaCard
 import com.pharmaos.app.ui.common.StatusBadge
@@ -174,9 +176,12 @@ fun WelcomeScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LoginScreen(
+    environment: AppEnvironment,
+    isLoading: Boolean,
     onBack: () -> Unit,
     onLoginSubmit: (identifier: String, password: String) -> Unit,
-    onOpenDemoAccess: () -> Unit
+    onOpenDemoAccess: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     var identifier by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -188,7 +193,9 @@ fun LoginScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Account Login") },
+                title = {
+                    Text(if (environment == AppEnvironment.LIVE) "LIVE Account Login" else "Account Login (DEMO)")
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -206,7 +213,11 @@ fun LoginScreen(
                 .padding(20.dp)
         ) {
             NoticeBanner(
-                text = "Live Spring Boot JWT login is not yet implemented on the server. In DEMO mode, sign in with any seeded demo email/username (e.g., ops@vanguardgenerics.demo) or use Demo Access.",
+                text = if (environment == AppEnvironment.LIVE) {
+                    "LIVE MODE: Authenticates directly against Spring Boot /api/pharmaos1/auth/login with JWT access & refresh tokens. Sign in using your registered email or server User ID (e.g., MFG_2026_...)."
+                } else {
+                    "DEMO MODE: Sign in with any seeded demo email/username (e.g., ops@vanguardgenerics.demo) or use Demo Role Access below."
+                },
                 isWarning = false
             )
             Spacer(Modifier.height(16.dp))
@@ -216,10 +227,27 @@ fun LoginScreen(
                     identifier = it
                     identifierError = null
                 },
-                label = { Text("Registered Email or Username") },
-                placeholder = { Text("e.g., ops@vanguardgenerics.demo") },
+                label = {
+                    Text(
+                        if (environment == AppEnvironment.LIVE) {
+                            "Registered Email or Backend User ID"
+                        } else {
+                            "Registered Email or Username"
+                        }
+                    )
+                },
+                placeholder = {
+                    Text(
+                        if (environment == AppEnvironment.LIVE) {
+                            "e.g., ops@company.com or MFG_2026_9A8B7C"
+                        } else {
+                            "e.g., ops@vanguardgenerics.demo"
+                        }
+                    )
+                },
                 isError = identifierError != null,
                 supportingText = identifierError?.let { msg -> { Text(msg) } },
+                enabled = !isLoading,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -242,14 +270,19 @@ fun LoginScreen(
                 },
                 isError = passwordError != null,
                 supportingText = passwordError?.let { msg -> { Text(msg) } },
+                enabled = !isLoading,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                TextButton(onClick = onOpenSettings) {
+                    Text("Server Settings")
+                }
                 TextButton(onClick = { showForgotDialog = true }) {
                     Text("Forgot Password?")
                 }
@@ -259,7 +292,7 @@ fun LoginScreen(
                 onClick = {
                     var valid = true
                     if (identifier.isBlank()) {
-                        identifierError = "Enter your registered email or username."
+                        identifierError = "Enter your registered email or user ID."
                         valid = false
                     }
                     if (password.length < 4) {
@@ -270,18 +303,36 @@ fun LoginScreen(
                         onLoginSubmit(identifier.trim(), password)
                     }
                 },
+                enabled = !isLoading,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
             ) {
-                Text("Sign In")
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = Color.White,
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text("Signing In...")
+                } else {
+                    Text(if (environment == AppEnvironment.LIVE) "Sign In to LIVE Server" else "Sign In")
+                }
             }
             Spacer(Modifier.height(12.dp))
             OutlinedButton(
                 onClick = onOpenDemoAccess,
+                enabled = !isLoading,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Use Demo Role Selector Instead")
+                Text(
+                    if (environment == AppEnvironment.LIVE) {
+                        "Switch to Demo Role Selector Instead"
+                    } else {
+                        "Use Demo Role Selector Instead"
+                    }
+                )
             }
         }
     }
@@ -292,8 +343,8 @@ fun LoginScreen(
             title = { Text("Password Recovery Unavailable") },
             text = {
                 Text(
-                    "Password reset and email verification tokens are NOT IMPLEMENTED IN CURRENT BACKEND. " +
-                        "Please contact your PharmaOS Compliance Administrator or use Demo Role Access for team demonstrations."
+                    "Password reset and email verification tokens are not available in LIVE mode yet (no backend endpoint). " +
+                        "Please contact your PharmaOS Compliance Administrator or switch to Demo Role Access for team demonstrations."
                 )
             },
             confirmButton = {
@@ -308,6 +359,7 @@ fun LoginScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RegisterRoleSelectScreen(
+    environment: AppEnvironment,
     onBack: () -> Unit,
     onSelectRole: (UserRole) -> Unit,
     onAdminDemoAccess: () -> Unit
@@ -334,7 +386,11 @@ fun RegisterRoleSelectScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "Choose your supply-chain role to open the corresponding regulatory registration form.",
+                text = if (environment == AppEnvironment.LIVE) {
+                    "Choose your supply-chain role to register a new LIVE organization account (initially PENDING_VERIFICATION until Admin approval)."
+                } else {
+                    "Choose your supply-chain role to open the corresponding regulatory registration form."
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary
             )
@@ -373,7 +429,7 @@ fun RegisterRoleSelectScreen(
                             style = MaterialTheme.typography.titleSmall
                         )
                         Text(
-                            text = "Administrator accounts cannot be self-registered publicly. Authorized staff are provisioned internally or via Demo Mode.",
+                            text = "Administrator accounts cannot be self-registered publicly. Authorized staff are provisioned in PostgreSQL (LIVE) or accessible in Demo Mode.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
@@ -419,7 +475,11 @@ private fun RoleOptionCard(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RegistrationFormScreen(
+    environment: AppEnvironment,
     role: UserRole,
+    isLoading: Boolean,
+    registrationReceipt: LiveRegistrationReceipt?,
+    onDismissReceiptToLogin: () -> Unit,
     onBack: () -> Unit,
     onSubmitRegistration: (
         fullName: String,
@@ -428,6 +488,7 @@ fun RegistrationFormScreen(
         phone: String,
         address: String,
         licenseNumber: String,
+        password: String,
         role: UserRole
     ) -> Unit
 ) {
@@ -475,7 +536,11 @@ fun RegistrationFormScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             NoticeBanner(
-                text = "Registration runs in DEMO mode and creates an unverified (PENDING) regulatory document entry for Administrator review.",
+                text = if (environment == AppEnvironment.LIVE) {
+                    "LIVE MODE: Submits to /api/pharmaos1/auth/register. The server generates your User ID and creates the account in PENDING_VERIFICATION status until an Admin approves it. Note: regulatory document file upload is not available in LIVE mode yet."
+                } else {
+                    "DEMO MODE: Creates an unverified (PENDING) demo regulatory document entry for Administrator review."
+                },
                 isWarning = false
             )
 
@@ -483,6 +548,7 @@ fun RegistrationFormScreen(
                 value = orgName,
                 onValueChange = { orgName = it; validationError = null },
                 label = { Text(orgLabel) },
+                enabled = !isLoading,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -490,6 +556,7 @@ fun RegistrationFormScreen(
                 value = fullName,
                 onValueChange = { fullName = it; validationError = null },
                 label = { Text(if (role == UserRole.STOCKIST) "Owner / Authorized Person Name" else "Primary Contact Full Name") },
+                enabled = !isLoading,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -498,6 +565,7 @@ fun RegistrationFormScreen(
                 onValueChange = { email = it; validationError = null },
                 label = { Text("Business Email") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                enabled = !isLoading,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -506,6 +574,7 @@ fun RegistrationFormScreen(
                 onValueChange = { phone = it.filter { ch -> ch.isDigit() }.take(10); validationError = null },
                 label = { Text("10-Digit Phone Number") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                enabled = !isLoading,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -513,6 +582,7 @@ fun RegistrationFormScreen(
                 value = address,
                 onValueChange = { address = it; validationError = null },
                 label = { Text("Registered Business / Godown Address") },
+                enabled = !isLoading,
                 minLines = 2,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -520,6 +590,7 @@ fun RegistrationFormScreen(
                 value = licenseNumber,
                 onValueChange = { licenseNumber = it; validationError = null },
                 label = { Text(licenseLabel) },
+                enabled = !isLoading,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -528,6 +599,7 @@ fun RegistrationFormScreen(
                 onValueChange = { password = it; validationError = null },
                 label = { Text("Create Password (min 6 chars)") },
                 visualTransformation = PasswordVisualTransformation(),
+                enabled = !isLoading,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -546,7 +618,7 @@ fun RegistrationFormScreen(
                         orgName.isBlank() -> "$orgLabel is required."
                         fullName.isBlank() -> "Contact / owner name is required."
                         !email.contains("@") || !email.contains(".") -> "Enter a valid business email."
-                        phone.length != 10 -> "Phone number must be exactly 10 digits (matching PostgreSQL varchar(10))."
+                        phone.length != 10 -> "Phone number must be exactly 10 digits."
                         address.isBlank() -> "Registered address is required."
                         licenseNumber.isBlank() -> "$licenseLabel is required."
                         password.length < 6 -> "Password must be at least 6 characters."
@@ -555,16 +627,74 @@ fun RegistrationFormScreen(
                     if (err != null) {
                         validationError = err
                     } else {
-                        onSubmitRegistration(fullName, orgName, email, phone, address, licenseNumber, role)
+                        onSubmitRegistration(
+                            fullName.trim(),
+                            orgName.trim(),
+                            email.trim(),
+                            phone.trim(),
+                            address.trim(),
+                            licenseNumber.trim(),
+                            password,
+                            role
+                        )
                     }
                 },
+                enabled = !isLoading,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
             ) {
-                Text("Submit Demo Registration")
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = Color.White,
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text("Submitting...")
+                } else {
+                    Text(
+                        if (environment == AppEnvironment.LIVE) {
+                            "Register Organization on Server"
+                        } else {
+                            "Submit Demo Registration"
+                        }
+                    )
+                }
             }
         }
+    }
+
+    if (registrationReceipt != null) {
+        AlertDialog(
+            onDismissRequest = onDismissReceiptToLogin,
+            title = { Text("LIVE Account Created") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "Your account was created on the Spring Boot server. Save your generated User ID below:",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    KeyValueRow("Generated User ID", registrationReceipt.userId, NavyPrimary)
+                    KeyValueRow("Role", registrationReceipt.role.displayName)
+                    KeyValueRow("Email", registrationReceipt.email)
+                    KeyValueRow("Account Status", registrationReceipt.accountStatus)
+                    KeyValueRow("Doc Verification", registrationReceipt.documentVerificationStatus)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "An Administrator must approve your account before catalog creation, batch management, or checkout is permitted.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = onDismissReceiptToLogin) {
+                    Text("Proceed to Login")
+                }
+            }
+        )
     }
 }
 
