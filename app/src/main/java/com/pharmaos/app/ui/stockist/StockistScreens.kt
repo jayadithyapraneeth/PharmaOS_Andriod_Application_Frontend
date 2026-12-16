@@ -1,6 +1,7 @@
 package com.pharmaos.app.ui.stockist
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -35,6 +37,7 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -85,6 +88,7 @@ import com.pharmaos.app.data.model.OrderStatus
 import com.pharmaos.app.data.model.SaltFormulationSummary
 import com.pharmaos.app.data.model.UserAccount
 import com.pharmaos.app.data.remote.dto.CheckoutResponseDto
+import com.pharmaos.app.data.remote.dto.GenericSaltExplorationDto
 import com.pharmaos.app.ui.common.CopyableAddressBox
 import com.pharmaos.app.ui.common.DocVerificationChip
 import com.pharmaos.app.ui.common.EmptyStateCard
@@ -401,6 +405,7 @@ private fun StockistExploreTab(
     onRetry: () -> Unit,
     onSelectFormulation: (SaltFormulationSummary) -> Unit
 ) {
+    var isWizardMode by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var selectedForm by remember { mutableStateOf("All") }
     var selectedStrength by remember { mutableStateOf<Int?>(null) }
@@ -446,65 +451,41 @@ private fun StockistExploreTab(
         matchesSearch && matchesForm && matchesStrength && matchesBrand && matchesPrice && matchesMoq
     }
 
+    val discoveryDtos = remember(exploreUi.formulations) {
+        exploreUi.formulations.map { f ->
+            GenericSaltExplorationDto(
+                genericSalt = f.genericSalt,
+                drugStrength = f.drugStrength.toShort(),
+                dosageForm = f.dosageForm,
+                totalAvailableBrands = f.totalAvailableBrands.toLong(),
+                startingPrice = java.math.BigDecimal.valueOf(f.startingPrice),
+                totalFormulationStock = f.totalFormulationStock
+            )
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-            label = { Text(if (environment == AppEnvironment.LIVE) "Search salt composition or dosage form" else "Search salt composition, generic, or brand name") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(Modifier.height(6.dp))
         Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            availableForms.forEach { f ->
-                FilterChip(selected = selectedForm == f, onClick = { selectedForm = f }, label = { Text(f) })
-            }
-            availableStrengths.forEach { mg ->
+            Text("Exploration View", style = MaterialTheme.typography.titleMedium, color = NavyPrimary)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FilterChip(
-                    selected = selectedStrength == mg,
-                    onClick = { selectedStrength = if (selectedStrength == mg) null else mg },
-                    label = { Text("$mg mg") }
+                    selected = !isWizardMode,
+                    onClick = { isWizardMode = false },
+                    label = { Text("Search & Filter") }
+                )
+                FilterChip(
+                    selected = isWizardMode,
+                    onClick = { isWizardMode = true },
+                    label = { Text("3-Step Wizard") }
                 )
             }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            if (environment == AppEnvironment.DEMO) {
-                OutlinedTextField(
-                    value = brandFilter,
-                    onValueChange = { brandFilter = it },
-                    label = { Text("Brand filter") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1.2f)
-                )
-            }
-            OutlinedTextField(
-                value = maxPriceText,
-                onValueChange = { maxPriceText = it },
-                label = { Text("Max Starting ₹") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                singleLine = true,
-                modifier = Modifier.weight(1f)
-            )
-            if (environment == AppEnvironment.DEMO) {
-                OutlinedTextField(
-                    value = maxMoqText,
-                    onValueChange = { maxMoqText = it.filter(Char::isDigit) },
-                    label = { Text("Max MOQ") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.weight(0.9f)
-                )
-            }
-        }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
 
         when {
             exploreUi.isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -515,33 +496,171 @@ private fun StockistExploreTab(
                 actionLabel = "Retry",
                 onAction = onRetry
             )
-            filtered.isEmpty() -> EmptyStateCard(
+            exploreUi.formulations.isEmpty() -> EmptyStateCard(
                 icon = Icons.Default.LocalPharmacy,
-                title = "No Formulations Match",
-                message = "Try clearing your search or filter selections."
+                title = "No Formulations Available",
+                message = "No market generic salt formulations found."
             )
-            else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
-                items(filtered, key = { "${it.genericSalt}_${it.drugStrength}_${it.dosageForm}" }) { item ->
-                    PharmaCard(onClick = { onSelectFormulation(item) }) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("${item.genericSalt} • ${item.drugStrength} mg", style = MaterialTheme.typography.titleMedium, color = NavyPrimary)
-                                Text("Form: ${item.dosageForm}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                            }
-                            StatusBadge("${item.totalAvailableBrands} Brand(s)", StatusConfirmedBg, StatusConfirmedFg)
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("From ${Formatters.currency(item.startingPrice)}", style = MaterialTheme.typography.labelLarge, color = TealAccent)
-                            Text("Pool Stock: ${item.totalFormulationStock} units", style = MaterialTheme.typography.labelMedium, color = NavyPrimary)
-                        }
+            isWizardMode -> {
+                GenericDiscoveryHierarchy(
+                    saltList = discoveryDtos,
+                    onSelectFormulation = { salt, form, strength ->
+                        val match = exploreUi.formulations.find {
+                            it.genericSalt.equals(salt, ignoreCase = true) &&
+                                it.dosageForm.equals(form, ignoreCase = true) &&
+                                it.drugStrength == strength.toInt()
+                        } ?: SaltFormulationSummary(salt, strength.toInt(), form, 1, 0.0, 0)
+                        onSelectFormulation(match)
+                    }
+                )
+            }
+            else -> {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    label = { Text(if (environment == AppEnvironment.LIVE) "Search salt composition or dosage form" else "Search salt composition, generic, or brand name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    availableForms.forEach { f ->
+                        FilterChip(selected = selectedForm == f, onClick = { selectedForm = f }, label = { Text(f) })
+                    }
+                    availableStrengths.forEach { mg ->
+                        FilterChip(
+                            selected = selectedStrength == mg,
+                            onClick = { selectedStrength = if (selectedStrength == mg) null else mg },
+                            label = { Text("$mg mg") }
+                        )
                     }
                 }
-                item { Spacer(Modifier.height(16.dp)) }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (environment == AppEnvironment.DEMO) {
+                        OutlinedTextField(
+                            value = brandFilter,
+                            onValueChange = { brandFilter = it },
+                            label = { Text("Brand filter") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1.2f)
+                        )
+                    }
+                    OutlinedTextField(
+                        value = maxPriceText,
+                        onValueChange = { maxPriceText = it },
+                        label = { Text("Max Starting ₹") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (environment == AppEnvironment.DEMO) {
+                        OutlinedTextField(
+                            value = maxMoqText,
+                            onValueChange = { maxMoqText = it.filter(Char::isDigit) },
+                            label = { Text("Max MOQ") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(0.9f)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+
+                if (filtered.isEmpty()) {
+                    EmptyStateCard(
+                        icon = Icons.Default.LocalPharmacy,
+                        title = "No Formulations Match",
+                        message = "Try clearing your search or filter selections."
+                    )
+                } else {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
+                        items(filtered, key = { "${it.genericSalt}_${it.drugStrength}_${it.dosageForm}" }) { item ->
+                            PharmaCard(onClick = { onSelectFormulation(item) }) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("${item.genericSalt} • ${item.drugStrength} mg", style = MaterialTheme.typography.titleMedium, color = NavyPrimary)
+                                        Text("Form: ${item.dosageForm}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                    }
+                                    StatusBadge("${item.totalAvailableBrands} Brand(s)", StatusConfirmedBg, StatusConfirmedFg)
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("From ${Formatters.currency(item.startingPrice)}", style = MaterialTheme.typography.labelLarge, color = TealAccent)
+                                    Text("Pool Stock: ${item.totalFormulationStock} units", style = MaterialTheme.typography.labelMedium, color = NavyPrimary)
+                                }
+                            }
+                        }
+                        item { Spacer(Modifier.height(16.dp)) }
+                    }
+                }
             }
         }
     }
 }
+
+
+@Composable
+fun GenericDiscoveryHierarchy(
+    saltList: List<GenericSaltExplorationDto>,
+    onSelectFormulation: (String, String, Short) -> Unit
+) {
+    var selectedSalt by remember { mutableStateOf<String?>(null) }
+    var selectedForm by remember { mutableStateOf<String?>(null) }
+
+    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+        Text("Step 1: Select Salt Composition", style = MaterialTheme.typography.titleMedium)
+        LazyRow {
+            items(saltList.map { it.genericSalt }.distinct()) { salt ->
+                FilterChip(
+                    selected = selectedSalt == salt,
+                    onClick = { selectedSalt = salt; selectedForm = null },
+                    label = { Text(salt) }
+                )
+            }
+        }
+
+        selectedSalt?.let { salt ->
+            Text("Step 2: Select Dosage Form", style = MaterialTheme.typography.titleMedium)
+            val availableForms = saltList.filter { it.genericSalt == salt }.map { it.dosageForm }.distinct()
+            LazyRow {
+                items(availableForms) { form ->
+                    FilterChip(
+                        selected = selectedForm == form,
+                        onClick = { selectedForm = form },
+                        label = { Text(form) }
+                    )
+                }
+            }
+        }
+
+        if (selectedSalt != null && selectedForm != null) {
+            Text("Step 3: Select Drug Strength", style = MaterialTheme.typography.titleMedium)
+            val strengths = saltList.filter { it.genericSalt == selectedSalt && it.dosageForm == selectedForm }
+            LazyColumn {
+                items(strengths) { item ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            onSelectFormulation(item.genericSalt, item.dosageForm, item.drugStrength)
+                        }.padding(vertical = 4.dp)
+                    ) {
+                        Row(modifier = Modifier.padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("${item.drugStrength} mg")
+                            Text("Brands: ${item.totalAvailableBrands} | From ₹${item.startingPrice}")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 
 private enum class BrandSort(val label: String) {
     LOWEST_PRICE("Lowest Price"),
@@ -642,38 +761,46 @@ fun BrandComparisonScreen(
                         val canAdd = liveAvail > 0 && (environment == AppEnvironment.DEMO || !offer.liveSellerId.isNullOrBlank())
 
                         PharmaCard {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(offer.brandProductName, style = MaterialTheme.typography.titleMedium, color = NavyPrimary)
-                                    Text("${offer.manufacturingCompany} • ${offer.genericName}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                                }
-                                Text(Formatters.currency(offer.unitPrice), style = MaterialTheme.typography.titleMedium, color = TealAccent)
-                            }
-                            Spacer(Modifier.height(6.dp))
-                            KeyValueRow("Strength & Form", "${offer.drugStrengthMg} mg • ${offer.dosageForm}")
-                            KeyValueRow("MOQ", "${offer.minOrderQuantity} units")
-                            KeyValueRow("Available Stock", "$liveAvail units", valueColor = TealAccent)
-                            KeyValueRow("Trade Scheme", offer.schemeDetails ?: "No active scheme")
-                            if (!offer.liveSellerId.isNullOrBlank()) {
-                                KeyValueRow("Brand Seller ID", offer.liveSellerId)
-                            }
-                            if (offer.imageLabels.isNotEmpty()) {
-                                KeyValueRow("Pack Visuals", offer.imageLabels.joinToString())
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            Button(
-                                onClick = { selectedOffer = offer },
-                                enabled = canAdd,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
                                 Text(
-                                    when {
-                                        liveAvail <= 0 -> "Out of Stock"
-                                        environment == AppEnvironment.LIVE && offer.liveSellerId.isNullOrBlank() -> "Seller ID Missing on Server"
-                                        environment == AppEnvironment.LIVE -> "Add to LIVE Cart"
-                                        else -> "Add to Cart"
-                                    }
+                                    text = offer.brandProductName,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = NavyPrimary
                                 )
+                                Text(
+                                    text = "By ${offer.manufacturingCompany}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Brand ID: ${offer.liveSellerId ?: offer.brandUserId}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                KeyValueRow("Unit Price", Formatters.currency(offer.unitPrice), valueColor = TealAccent)
+                                KeyValueRow("Min Order (MOQ)", "${offer.minOrderQuantity} units")
+                                KeyValueRow("Scheme", offer.schemeDetails ?: "Standard Terms")
+                                KeyValueRow("Strength & Form", "${offer.drugStrengthMg} mg • ${offer.dosageForm}")
+                                KeyValueRow("Available Stock", "$liveAvail units", valueColor = TealAccent)
+                                if (offer.imageLabels.isNotEmpty()) {
+                                    KeyValueRow("Pack Visuals", offer.imageLabels.joinToString())
+                                }
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Button(
+                                    onClick = { selectedOffer = offer },
+                                    enabled = canAdd,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        when {
+                                            liveAvail <= 0 -> "Out of Stock"
+                                            environment == AppEnvironment.LIVE && offer.liveSellerId.isNullOrBlank() -> "Seller ID Missing on Server"
+                                            environment == AppEnvironment.LIVE -> "Add to LIVE Cart"
+                                            else -> "Add to Cart"
+                                        }
+                                    )
+                                }
                             }
                         }
                     }

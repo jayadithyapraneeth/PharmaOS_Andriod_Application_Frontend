@@ -97,11 +97,11 @@ data class GenericSaltExplorationDto(
 data class BrandComparisonDto(
     @SerializedName("productId") val productId: String,
     @SerializedName(value = "brandId", alternate = ["sellerId"]) val brandId: String? = null,
-    @SerializedName("brandName") val brandName: String,
-    @SerializedName("manufacturingCompany") val manufacturingCompany: String,
-    @SerializedName("unitPrice") val unitPrice: BigDecimal,
-    @SerializedName("minOrderQuantity") val minOrderQuantity: Int,
-    @SerializedName("brandSpecificStock") val brandSpecificStock: Long,
+    @SerializedName(value = "brandProductName", alternate = ["brandName", "productName"]) val brandName: String? = null,
+    @SerializedName(value = "manufacturingCompany", alternate = ["brandOwnerName", "companyName"]) val manufacturingCompany: String? = null,
+    @SerializedName("unitPrice") val unitPrice: BigDecimal? = BigDecimal.ZERO,
+    @SerializedName("minOrderQuantity") val minOrderQuantity: Int? = 1,
+    @SerializedName("brandSpecificStock") val brandSpecificStock: Long? = 0L,
     @SerializedName("schemeDetails") val schemeDetails: String? = null
 )
 
@@ -241,13 +241,16 @@ data class SellerOrderPackageRequestDto(
     @SerializedName("sellerId") val sellerId: String,
     @SerializedName("sellerRole") val sellerRole: String,
     @SerializedName("items") val items: List<OrderItemDto>,
+    @SerializedName("subtotalAmount") val subtotalAmount: BigDecimal? = BigDecimal.ZERO,
     @SerializedName("logisticsCost") val logisticsCost: BigDecimal? = BigDecimal.ZERO,
     @SerializedName("deliveryAddress") val deliveryAddress: String,
     @SerializedName("requestedDeliveryDate") val requestedDeliveryDate: String? = null
 )
 
 data class CheckoutRequestDto(
-    @SerializedName("packages") val packages: List<SellerOrderPackageRequestDto>
+    @SerializedName("buyerId") val buyerId: String? = null,
+    @SerializedName("packages") val packages: List<SellerOrderPackageRequestDto>,
+    @SerializedName("totalCheckoutAmount") val totalCheckoutAmount: BigDecimal? = null
 )
 
 data class OrderPackageResponseDto(
@@ -304,6 +307,8 @@ data class ReturnedOrderDto(
     @SerializedName(value = "returnOrderId", alternate = ["return_order_id", "id"]) val returnOrderId: String? = null,
     @SerializedName(value = "orderId", alternate = ["orderid"]) val orderId: String? = null,
     @SerializedName(value = "sellerId", alternate = ["sellerid"]) val sellerId: String? = null,
+    @SerializedName("buyer") val buyer: LiveUserDto? = null,
+    @SerializedName("buyerId") val buyerId: String? = null,
     @SerializedName(value = "returnedItems", alternate = ["returneditems"]) val returnedItems: List<OrderItemDto>? = null,
     @SerializedName("reason") val reason: String? = null,
     @SerializedName("status") val status: String? = null,

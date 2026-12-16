@@ -148,7 +148,7 @@ class BrandViewModel(
             val alertsDef = async { container.catalogRepository.getLowStockAlerts(baseUrl, brandId) }
             val incomingDef = async { container.orderRepository.getSellerOrdersLive(baseUrl, brandId) }
             val placedDef = async { container.orderRepository.getBuyerOrdersLive(baseUrl, brandId) }
-            val returnsDef = async { container.returnRepository.getReturnsForBuyer(baseUrl, brandId) }
+            val returnsDef = async { container.returnRepository.getReturnsForSeller(baseUrl, brandId) }
 
             val productsRes = productsDef.await()
             val summaryRes = summaryDef.await()
@@ -657,6 +657,25 @@ class BrandViewModel(
         viewModelScope.launch {
             _liveState.value = _liveState.value.copy(isSubmittingAction = true)
             val res = container.returnRepository.requestReturn(baseUrl, orderId, sellerId, items, reason)
+            _liveState.value = _liveState.value.copy(isSubmittingAction = false)
+            if (res.isSuccess) {
+                loadLiveBrandPortalData(baseUrl, brandId)
+            }
+            onResult(res)
+        }
+    }
+
+    fun updateReturnStatusLive(
+        baseUrl: String,
+        brandId: String,
+        returnId: Long,
+        newStatus: String,
+        comments: String? = null,
+        onResult: (Result<ReturnedOrderDto>) -> Unit
+    ) {
+        viewModelScope.launch {
+            _liveState.value = _liveState.value.copy(isSubmittingAction = true)
+            val res = container.returnRepository.updateReturnStatus(baseUrl, returnId, newStatus, comments)
             _liveState.value = _liveState.value.copy(isSubmittingAction = false)
             if (res.isSuccess) {
                 loadLiveBrandPortalData(baseUrl, brandId)

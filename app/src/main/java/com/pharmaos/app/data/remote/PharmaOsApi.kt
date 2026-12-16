@@ -186,7 +186,8 @@ interface PharmaOsApi {
     suspend fun updatePackageStatus(
         @Path("orderId") orderId: String,
         @Query("sellerId") sellerId: String,
-        @Query("status") status: String
+        @Query("status") status: String,
+        @Query("cancellationReason") cancellationReason: String? = null
     ): Response<OrderPackageResponseDto>
 
     @POST("api/pharmaos1/orders/returns")
@@ -224,4 +225,17 @@ interface PharmaOsApi {
         @Query("comments") comments: String? = null,
         @Body body: AdminReviewActionRequestDto = AdminReviewActionRequestDto(comments)
     ): Response<LiveUserDto>
+
+    @GET("api/pharmaos1/orders/returns/seller/{sellerId}")
+    suspend fun getReturnsForSeller(
+        @Path("sellerId") sellerId: String
+    ): Response<List<ReturnedOrderDto>>
+
+    @PATCH("api/pharmaos1/orders/returns/{returnId}/status")
+    suspend fun updateReturnStatus(
+        @Path("returnId") returnId: Long,
+        @Query("status") status: String,
+        @Query("comments") comments: String? = null
+    ): Response<ReturnedOrderDto>
+
 }

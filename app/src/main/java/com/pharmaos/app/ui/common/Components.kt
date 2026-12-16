@@ -28,6 +28,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import com.pharmaos.app.data.model.OrderLineItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -631,3 +632,25 @@ fun ReasonInputDialog(
         }
     )
 }
+
+// Line Item Card with Product Navigation Callback
+@Composable
+fun OrderLineItemRow(
+    item: OrderLineItem,
+    onNavigateToProduct: (String) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onNavigateToProduct(item.skuId) }
+            .padding(12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column {
+            Text(text = item.productName, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+            Text(text = "SKU: ${item.skuId}", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+        }
+        Text(text = "${item.quantity} units @ ₹${item.unitPrice}", style = MaterialTheme.typography.bodyMedium)
+    }
+}
+

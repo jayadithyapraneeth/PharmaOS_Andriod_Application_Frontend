@@ -289,11 +289,13 @@ fun BrandMainScreen(
                 BrandTab.ORDERS -> BrandOrdersTab(
                     user = user,
                     environment = environment,
+                    baseUrl = baseUrl,
                     db = db,
                     liveUi = liveUi,
                     viewModel = viewModel,
                     onRetryLive = { viewModel.loadLiveBrandPortalData(baseUrl, user.effectiveLiveId) },
-                    onOpenOrderDetail = onOpenOrderDetail
+                    onOpenOrderDetail = onOpenOrderDetail,
+                    onFeedback = onFeedback
                 )
             }
         }
@@ -1950,11 +1952,13 @@ fun BrandPurchasingCartScreen(
 private fun BrandOrdersTab(
     user: UserAccount,
     environment: AppEnvironment,
+    baseUrl: String,
     db: DemoDatabaseState,
     liveUi: BrandLiveUiState,
     viewModel: BrandViewModel,
     onRetryLive: () -> Unit,
-    onOpenOrderDetail: (String) -> Unit
+    onOpenOrderDetail: (String) -> Unit,
+    onFeedback: (String, Boolean) -> Unit
 ) {
     var selectedSegment by rememberSaveable { mutableIntStateOf(0) } // 0=incoming, 1=placed, 2=returns (LIVE)
     val received = if (environment == AppEnvironment.LIVE) liveUi.incomingOrders else viewModel.ordersReceived(user.userId, db)
@@ -1992,7 +1996,7 @@ private fun BrandOrdersTab(
 
         if (environment == AppEnvironment.LIVE && selectedSegment == 2) {
             if (liveUi.returns.isEmpty()) {
-                EmptyStateCard(Icons.Default.AssignmentReturn, "No Returns Requested", "You can request a return from any DELIVERED outgoing manufacturer order.")
+                EmptyStateCard(Icons.Default.AssignmentReturn, "No Returns Requested", "Return requests submitted by buyers for your products will appear here.")
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
                     items(liveUi.returns, key = { it.returnOrderId ?: "${it.orderId}_${it.sellerId}_${it.createdAt}" }) { ret ->
@@ -2002,10 +2006,65 @@ private fun BrandOrdersTab(
                                 StatusBadge(ret.status ?: "PENDING", TealContainer, TealAccent)
                             }
                             Spacer(Modifier.height(4.dp))
+                            val bId = ret.buyer?.userId ?: ret.buyerId
                             KeyValueRow("Order ID", ret.orderId ?: "-")
-                            KeyValueRow("Manufacturer ID", ret.sellerId ?: "-")
+                            if (!bId.isNullOrBlank()) {
+                                KeyValueRow("Buyer ID", bId)
+                            }
                             KeyValueRow("Reason", ret.reason ?: "-")
                             KeyValueRow("Submitted", Formatters.dateTime(ret.createdAt))
+
+                            val retId = ret.returnOrderId?.toLongOrNull()
+                            if (retId != null && (ret.status == null || ret.status.equals("PENDING", ignoreCase = true))) {
+                                Spacer(Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            viewModel.updateReturnStatusLive(baseUrl, user.effectiveLiveId, retId, "APPROVED") { res ->
+                                                res.fold(
+                                                    onSuccess = { onFeedback("Return #$retId approved.", false) },
+                                                    onFailure = { onFeedback("Failed to approve return: ${it.localizedMessage}", true) }
+                                                )
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        colors = ButtonDefaults.buttonColors(containerColor = TealAccent)
+                                    ) {
+                                        Text("Accept Return")
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            viewModel.updateReturnStatusLive(baseUrl, user.effectiveLiveId, retId, "REJECTED") { res ->
+                                                res.fold(
+                                                    onSuccess = { onFeedback("Return #$retId rejected.", false) },
+                                                    onFailure = { onFeedback("Failed to reject return: ${it.localizedMessage}", true) }
+                                                )
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Reject Return")
+                                    }
+                                }
+                            } else if (retId != null && ret.status.equals("APPROVED", ignoreCase = true)) {
+                                Spacer(Modifier.height(8.dp))
+                                Button(
+                                    onClick = {
+                                        viewModel.updateReturnStatusLive(baseUrl, user.effectiveLiveId, retId, "COMPLETED") { res ->
+                                            res.fold(
+                                                onSuccess = { onFeedback("Return #$retId marked completed.", false) },
+                                                onFailure = { onFeedback("Failed to complete return: ${it.localizedMessage}", true) }
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Mark Completed (Received)")
+                                }
+                            }
                         }
                     }
                     item { Spacer(Modifier.height(16.dp)) }

@@ -155,7 +155,8 @@ interface OrderRepository {
         baseUrl: String,
         orderId: String,
         sellerId: String,
-        status: OrderStatus
+        status: OrderStatus,
+        cancellationReason: String? = null
     ): Result<OrderPackageResponseDto>
 }
 
@@ -168,6 +169,8 @@ interface ReturnRepository {
         reason: String
     ): Result<ReturnedOrderDto>
     suspend fun getReturnsForBuyer(baseUrl: String, buyerId: String): Result<List<ReturnedOrderDto>>
+    suspend fun getReturnsForSeller(baseUrl: String, sellerId: String): Result<List<ReturnedOrderDto>>
+    suspend fun updateReturnStatus(baseUrl: String, returnId: Long, status: String, comments: String? = null): Result<ReturnedOrderDto>
 }
 
 interface AdminRepository {
@@ -573,15 +576,15 @@ class PharmaCatalogRepository(
                     BrandComparisonOffer(
                         skuId = dto.productId,
                         brandUserId = sellerStr?.hashCode() ?: -1,
-                        brandProductName = dto.brandName,
+                        brandProductName = dto.brandName ?: dto.productId,
                         genericName = saltComposition,
-                        manufacturingCompany = dto.manufacturingCompany,
+                        manufacturingCompany = dto.manufacturingCompany ?: "Brand Owner",
                         saltComposition = saltComposition,
                         drugStrengthMg = drugStrength,
                         dosageForm = dosageForm,
-                        unitPrice = dto.unitPrice.toDouble(),
-                        minOrderQuantity = dto.minOrderQuantity,
-                        availableStock = dto.brandSpecificStock,
+                        unitPrice = (dto.unitPrice ?: BigDecimal.ZERO).toDouble(),
+                        minOrderQuantity = dto.minOrderQuantity ?: 1,
+                        availableStock = dto.brandSpecificStock ?: 0L,
                         schemeDetails = dto.schemeDetails,
                         imageLabels = emptyList(),
                         liveSellerId = sellerStr
@@ -829,8 +832,10 @@ class PharmaOrderRepository(
             )
         }
 
+        val gstRate = BigDecimal("0.18")
         val grouped = cartLines.groupBy { it.liveSellerId!! }
         val packages = grouped.entries.map { (sellerId, lines) ->
+            val pkgSubtotal = BigDecimal.valueOf(lines.sumOf { it.lineTotal }).setScale(2, java.math.RoundingMode.HALF_UP)
             SellerOrderPackageRequestDto(
                 sellerId = sellerId,
                 sellerRole = lines.first().sellerRole.name,
@@ -841,13 +846,28 @@ class PharmaOrderRepository(
                         unitPrice = BigDecimal.valueOf(line.unitPrice)
                     )
                 },
+                subtotalAmount = pkgSubtotal,
                 logisticsCost = BigDecimal.ZERO,
                 deliveryAddress = deliveryAddress.trim(),
                 requestedDeliveryDate = requestedDeliveryDate?.takeIf { it.isNotBlank() }
             )
         }
+        val totalCheckoutAmount = packages.fold(BigDecimal.ZERO) { acc, pkg ->
+            val pkgItemSubtotal = pkg.items.fold(BigDecimal.ZERO) { subAcc, item ->
+                subAcc.add(item.unitPrice.multiply(BigDecimal.valueOf(item.quantity.toLong())))
+            }
+            val tax = pkgItemSubtotal.multiply(gstRate).setScale(2, java.math.RoundingMode.HALF_UP)
+            val logistics = pkg.logisticsCost ?: BigDecimal.ZERO
+            acc.add(pkgItemSubtotal).add(tax).add(logistics)
+        }.setScale(2, java.math.RoundingMode.HALF_UP)
+
+        val requestDto = CheckoutRequestDto(
+            buyerId = liveAuthStore.currentUserId(),
+            packages = packages,
+            totalCheckoutAmount = totalCheckoutAmount
+        )
         return try {
-            val response = api(baseUrl).groupedCheckout(CheckoutRequestDto(packages = packages))
+            val response = api(baseUrl).groupedCheckout(requestDto)
             val body = response.body()
             if (response.isSuccessful && body != null) {
                 Result.success(body)
@@ -863,7 +883,8 @@ class PharmaOrderRepository(
         baseUrl: String,
         orderId: String,
         sellerId: String,
-        status: OrderStatus
+        status: OrderStatus,
+        cancellationReason: String?
     ): Result<OrderPackageResponseDto> {
         if (status == OrderStatus.REJECTED) {
             return Result.failure(
@@ -871,7 +892,12 @@ class PharmaOrderRepository(
             )
         }
         return try {
-            val response = api(baseUrl).updatePackageStatus(orderId, sellerId, status.name)
+            val response = api(baseUrl).updatePackageStatus(
+                orderId = orderId,
+                sellerId = sellerId,
+                status = status.name,
+                cancellationReason = cancellationReason?.takeIf { it.isNotBlank() }
+            )
             val body = response.body()
             if (response.isSuccessful && body != null) {
                 Result.success(body)
@@ -944,62 +970,7 @@ class PharmaOrderRepository(
     }
 }
 
-class PharmaReturnRepository(
-    private val liveAuthStore: LiveAuthStore,
-    private val onSessionExpired: () -> Unit
-) : ReturnRepository {
 
-    private fun api(baseUrl: String): PharmaOsApi =
-        RetrofitClient.create(baseUrl, liveAuthStore, onSessionExpired)
-
-    override suspend fun requestReturn(
-        baseUrl: String,
-        orderId: String,
-        sellerId: String,
-        returnedItems: List<OrderLineItem>,
-        reason: String
-    ): Result<ReturnedOrderDto> {
-        if (reason.isBlank()) {
-            return Result.failure(IllegalArgumentException("Return reason is required."))
-        }
-        return try {
-            val req = ReturnOrderRequestDto(
-                orderId = orderId,
-                sellerId = sellerId,
-                returnedItems = returnedItems.map {
-                    OrderItemDto(
-                        productId = it.skuId,
-                        quantity = it.quantity,
-                        unitPrice = BigDecimal.valueOf(it.unitPrice)
-                    )
-                },
-                reason = reason.trim()
-            )
-            val resp = api(baseUrl).requestReturn(req)
-            val body = resp.body()
-            if (resp.isSuccessful && body != null) {
-                Result.success(body)
-            } else {
-                Result.failure(IllegalStateException(RemoteErrorFormatter.extractHttpError(resp)))
-            }
-        } catch (e: Exception) {
-            Result.failure(IllegalStateException(RemoteErrorFormatter.formatThrowable(baseUrl, e)))
-        }
-    }
-
-    override suspend fun getReturnsForBuyer(baseUrl: String, buyerId: String): Result<List<ReturnedOrderDto>> {
-        return try {
-            val resp = api(baseUrl).getReturnsForBuyer(buyerId)
-            if (resp.isSuccessful) {
-                Result.success(resp.body().orEmpty())
-            } else {
-                Result.failure(IllegalStateException(RemoteErrorFormatter.extractHttpError(resp)))
-            }
-        } catch (e: Exception) {
-            Result.failure(IllegalStateException(RemoteErrorFormatter.formatThrowable(baseUrl, e)))
-        }
-    }
-}
 
 class PharmaAdminRepository(
     private val liveAuthStore: LiveAuthStore,
